@@ -256,6 +256,9 @@ class OnnxModelWrapper:
         except Exception as e:
             self.status = "error"
             self.session = None
+            # 清空 loaded_at：曾成功加载过的模型重载失败时，保留旧时间戳
+            # 会让 UI 把一个已经不成立的加载时间当成当前状态展示。
+            self.loaded_at = None
             logger.error("Model load failed: %s - %s", self.model_id, e)  # FIXED-P3: 中文日志→英文
 
     async def unload(self) -> None:
@@ -980,7 +983,11 @@ class AiInferenceEngine:
                 output_data={},
                 latency_ms=0,
                 status="error",
-                error_message=f"Model not available: {model_id}",
+                error_message=(
+                    f"Model not available: {model_id}. Ensure the model is "
+                    "loaded and enabled; check the model file path and that "
+                    "onnxruntime is installed."
+                ),
             )
         if self._inference_cache:
             cached = self._inference_cache.get(model_id, input_data)
@@ -1003,7 +1010,22 @@ class AiInferenceEngine:
                     status="error",
                     error_message="numpy not installed, required for inference. Run: pip install numpy",
                 )
-            arr = np.array(input_data, dtype=np.float32)
+            try:
+                arr = np.array(input_data, dtype=np.float32)
+            except (ValueError, TypeError) as e:
+                # 非数值输入：返回带修复建议的错误结果而非向上抛异常，
+                # 调用方（规则引擎/调度器）拿到的是可渲染的错误信息。
+                return InferenceResult(
+                    model_id=model_id,
+                    output_data={},
+                    latency_ms=0,
+                    status="error",
+                    error_message=(
+                        f"Input contains non-numeric values ({e}). "
+                        "Check the point mapping configuration: every input "
+                        "item must resolve to a number."
+                    ),
+                )
             if wrapper._preprocess_pipeline:
                 arr = wrapper._preprocess_pipeline.apply(arr)
                 input_data = arr.flatten().tolist()
@@ -1015,6 +1037,13 @@ class AiInferenceEngine:
                         expected_size *= dim
                 flat_arr: Any = arr.flatten()
                 if len(flat_arr) != expected_size:
+                    logger.warning(
+                        "Model %s: input size %d != expected %d, %s — this usually "
+                        "means the caller sent the wrong number of points; check the "
+                        "point mapping configuration",
+                        wrapper.model_id, len(flat_arr), expected_size,
+                        "padded with zeros" if len(flat_arr) < expected_size else "truncated",
+                    )
                     if len(flat_arr) < expected_size:
                         flat_arr = np.pad(flat_arr, (0, expected_size - len(flat_arr)))
                     else:
@@ -1093,6 +1122,13 @@ class AiInferenceEngine:
                     if expected_size <= 0:
                         expected_size = len(flat_arr)
                     if len(flat_arr) != expected_size:
+                        logger.warning(
+                            "Model %s: input size %d != expected %d, %s — this usually "
+                            "means the caller sent the wrong number of points; check the "
+                            "point mapping configuration",
+                            wrapper.model_id, len(flat_arr), expected_size,
+                            "padded with zeros" if len(flat_arr) < expected_size else "truncated",
+                        )
                         if len(flat_arr) < expected_size:
                             flat_arr = np.pad(flat_arr, (0, expected_size - len(flat_arr)))
                         else:

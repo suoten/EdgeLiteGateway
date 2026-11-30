@@ -56,7 +56,9 @@ async def test_missing_model_file_marks_error_and_infer_reports_unavailable(tmp_
 
     result = await _engine_with(tmp_path, wrapper).infer(MODEL_ID, [0.0] * 10)
     assert result.status == "error"
-    assert result.error_message == f"Model not available: {MODEL_ID}"
+    # 消息主干保持稳定（下游可能按前缀匹配），修复建议作为附加说明
+    assert result.error_message.startswith(f"Model not available: {MODEL_ID}")
+    assert "onnxruntime is installed" in result.error_message
 
 
 @pytest.mark.asyncio
