@@ -1041,7 +1041,9 @@ class AiInferenceEngine:
                         "Model %s: input size %d != expected %d, %s — this usually "
                         "means the caller sent the wrong number of points; check the "
                         "point mapping configuration",
-                        wrapper.model_id, len(flat_arr), expected_size,
+                        wrapper.model_id,
+                        len(flat_arr),
+                        expected_size,
                         "padded with zeros" if len(flat_arr) < expected_size else "truncated",
                     )
                     if len(flat_arr) < expected_size:
@@ -1126,7 +1128,9 @@ class AiInferenceEngine:
                             "Model %s: input size %d != expected %d, %s — this usually "
                             "means the caller sent the wrong number of points; check the "
                             "point mapping configuration",
-                            wrapper.model_id, len(flat_arr), expected_size,
+                            wrapper.model_id,
+                            len(flat_arr),
+                            expected_size,
                             "padded with zeros" if len(flat_arr) < expected_size else "truncated",
                         )
                         if len(flat_arr) < expected_size:
