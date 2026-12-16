@@ -71,7 +71,7 @@ EdgeLite Gateway 重视社区安全披露。如果您发现安全漏洞或潜在
 
 ## Security Features
 
-EdgeLite Gateway 内置以下安全机制（详见 [README.md](README.md)）：
+EdgeLite Gateway 内置以下安全机制（详见 [README.zh-CN.md](README.zh-CN.md)）：
 
 - JWT AccessToken(30min) + RefreshToken(7天)，支持 Token 撤销
 - RBAC 三角色（admin / operator / viewer）× 22 权限项

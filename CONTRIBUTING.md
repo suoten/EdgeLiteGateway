@@ -83,6 +83,28 @@ cd web && npm run dev          # 前端
 - `feat/<name>`：功能分支
 - `fix/<name>`：修复分支
 
+## 文档语言与双平台发布
+
+GitHub 与 Gitee 都以 `README.md` 作为仓库首页，因此两个平台的默认语言无法用同一份文件同时满足：
+
+| 文件 | 平台 | 说明 |
+|------|------|------|
+| `README.md` | GitHub | 英文（GitHub 首页默认显示英文） |
+| `README.zh-CN.md` | GitHub | 中文 |
+| `README.md`（Gitee 镜像） | Gitee | 中文（由脚本生成，Gitee 首页默认显示中文） |
+| `README.en.md`（Gitee 镜像） | Gitee | 英文（由脚本生成） |
+
+- **GitHub 是唯一事实来源**：日常只需维护 `README.md`（英文）与 `README.zh-CN.md`（中文），两者顶部的语言切换链接保持 `README.md ↔ README.zh-CN.md`。
+- **Gitee 镜像**：发布到 Gitee 时运行 `scripts/publish_gitee.sh`，脚本会在临时 worktree 中把 `README.zh-CN.md` 重命名为 `README.md`、把英文版发布为 `README.en.md`，再强制推送到 Gitee 的默认分支。Gitee 上的改动会被下次发布会覆盖，请不要直接在 Gitee 上修改。
+
+```bash
+# 一次性配置
+git remote add gitee git@gitee.com:suoten/EdgeLiteGateway.git
+
+# 每次需要同步时（基于当前 HEAD 生成 Gitee 快照）
+scripts/publish_gitee.sh
+```
+
 ## PR 流程
 
 1. 从 `dev` 创建功能分支：`git checkout -b feat/my-feature dev`
