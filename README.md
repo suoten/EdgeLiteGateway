@@ -575,6 +575,36 @@ EdgeLite Enterprise Edition builds on the full Community Edition capabilities, a
 >
 > 💡 **Seamless Upgrade**: Community Edition → Enterprise Edition with no cross-version migration, data and configuration fully preserved.
 
+### 💰 Single-Project License (one-time buyout, built for small/mid integrators)
+
+For the "single collection project delivery" scenario: the project is worth tens of thousands (RMB), an enterprise annual subscription doesn't fit, but you need to deliver the gateway to your client **closed-source** (the Community Edition is GPL-3.0, which requires your modifications to stay open). A single-project license is a one-time buyout granting a GPL closed-source delivery waiver within that project:
+
+| Tier | Price | Scope | Service |
+|------|-------|-------|---------|
+| **Standard** | **¥3,980** one-time | Single project / single site · 1 production instance · **GPL closed-source delivery waiver** (your modifications need not be open-sourced) | 1 year of version updates + email support (48 h response) |
+| **Professional** | **¥6,800** one-time | Unlimited sites / instances within one project · **GPL closed-source delivery waiver** | 1 year of version updates + priority support (24 h response) + 1 remote deployment session (2 h, screen share) |
+
+- ✅ One-time buyout — no annual fee, valid for the lifetime of the project
+- ✅ Licensed to your company; your client needs no additional payment
+- ✅ Independent of the Enterprise Edition: a single-project license does not include enterprise features (AI proactive discovery, HA cluster, national crypto/compliance, edge-cloud collaboration) — upgrade anytime by paying the difference
+- 📧 Purchase & invoicing: <suoten@163.com> (subject: "Single-Project License")
+
+### Python vs Go Edition — Which One?
+
+The two editions are **licensed independently and sold separately**: Python under GPL + commercial licensing, Go under MIT. Choose by scenario:
+
+| Dimension | **Python Edition** (this repo, GPL-3.0) | **Go Edition** ([EdgeLiteGateway-Go](https://github.com/suoten/EdgeLiteGateway-Go), MIT) |
+|-----------|------------------------------------------|---------------------------------------------------------------------------------------------|
+| Protocol coverage | 13 core protocols (+8 → 21 with Enterprise) | 10 protocol drivers (Modbus TCP/RTU/Slave, OPC UA, S7, Mitsubishi MC, Omron FINS, AB CIP, ONVIF, MQTT, HTTP) |
+| Commercial licensing | GPL-3.0: modifications must stay open-source; **closed-source delivery requires a Single-Project License / Enterprise Edition** | **MIT: free for closed-source commercial use, no license fee** |
+| AI capabilities | ONNX + 3 self-learning models (Enterprise: proactive discovery / federated learning / industry models) | ONNX Runtime (Python sidecar; AI not included in precompiled installers) |
+| HA / edge-cloud | Enterprise: cluster / edge-cloud collaboration / batch ops | Single node (Helm / K8s deployment supported) |
+| National crypto / compliance / domestic OS | Enterprise: SM2/3/4 + Level Protection 2.0 Class 3 + Kylin/UOS | Not available |
+| Performance & footprint | Fast development, rich ecosystem | Low resource usage, high concurrency, single static binary |
+| Best for | Broad protocol needs + AI, fast prototyping; OK with open-sourcing or buying a license | Performance + closed-source delivery, when 10 protocols suffice |
+
+> 💡 **In one line**: more protocols + AI → Python edition; closed-source commercial use + lightweight deployment → Go edition (MIT, no license fee). Custom protocol drivers and enterprise features for the Go edition are quoted per project.
+
 ### Enterprise Typical Customers
 
 | Customer Type          | Core Need                                               | Payment Driver                                |
@@ -633,7 +663,8 @@ EdgeLite Gateway V1.0 Community is open-sourced under [GPL-3.0](LICENSE). In sho
 - ✅ You may freely use, modify, and distribute the source code
 - ✅ You may use it in commercial projects
 - ⚠️ Modified code must retain the `GPL-3.0` license and be open-sourced
-- 💼 For commercial scenarios with GPL limitations (e.g., embedded SDK), contact `suoten@163.com` for dual licensing
+- 💼 Need closed-source delivery (e.g., an integrator modifies the gateway and hands it to a client, or an embedded SDK): purchase a **Single-Project License** (¥3,980 / ¥6,800 one-time, see the pricing table above) or an Enterprise dual license — contact `suoten@163.com`
+- ℹ️ [EdgeLiteGateway-Go](https://github.com/suoten/EdgeLiteGateway-Go) is MIT-licensed: free for closed-source commercial use, no license fee; its commercial quotes cover custom development and enterprise features only
 
 ***
 
