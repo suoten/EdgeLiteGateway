@@ -972,7 +972,12 @@ class AiInferenceEngine:
             self._record_version(wrapper)
             return wrapper
 
-    async def infer(self, model_id: str, input_data: list[float]) -> InferenceResult:
+    async def infer(self, model_id: str, input_data: list[float] | Any) -> InferenceResult:
+        """执行推理。
+
+        AI-02 修复: ``input_data`` 现也接受 numpy.ndarray（视频抽帧管道以零拷贝方式
+        传入，避免 15 万级 Python float 列表的内存/序列化开销）；list 输入行为不变。
+        """
         # FIXED-P2: 原问题-infer无锁读取_loaded_models，set_execution_provider可在infer执行期间卸载模型；
         # 在锁内复制wrapper引用后释放锁，避免访问已卸载模型
         async with self._lock:
@@ -1011,7 +1016,12 @@ class AiInferenceEngine:
                     error_message="numpy not installed, required for inference. Run: pip install numpy",
                 )
             try:
-                arr = np.array(input_data, dtype=np.float32)
+                # AI-02 修复: ndarray 输入走 ascontiguousarray 零拷贝路径（已是 float32
+                # 连续数组时不发生复制）；list 输入保持原行为
+                if isinstance(input_data, np.ndarray):
+                    arr = np.ascontiguousarray(input_data, dtype=np.float32)
+                else:
+                    arr = np.array(input_data, dtype=np.float32)
             except (ValueError, TypeError) as e:
                 # 非数值输入：返回带修复建议的错误结果而非向上抛异常，
                 # 调用方（规则引擎/调度器）拿到的是可渲染的错误信息。
@@ -1664,7 +1674,12 @@ class AiInferenceEngine:
                 resized = await asyncio.to_thread(cv2.resize, frame, (model_w, model_h))
                 import numpy as np
 
-                input_data = resized.astype(np.float32).flatten().tolist()
+                # AI-02 修复: 补齐标准视觉预处理（OpenCV 默认 BGR 通道序，模型期望 RGB；
+                # 像素值归一化到 [0,1]），并以零拷贝 ndarray 直接传递——
+                # 旧实现 flatten().tolist() 会把一帧展开成约 15 万个 Python float 对象，
+                # 在边缘端造成巨大的内存与序列化开销
+                rgb = await asyncio.to_thread(cv2.cvtColor, resized, cv2.COLOR_BGR2RGB)
+                input_data = (rgb.astype(np.float32) / 255.0).reshape(-1)
 
                 # Inference
                 result = await self.infer(model_id, input_data)

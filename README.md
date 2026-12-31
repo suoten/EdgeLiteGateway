@@ -56,6 +56,16 @@ EdgeLite Gateway is an **open-source edge AI gateway** designed for industrial I
 | Multi-protocol devices each need a separate collection program       | One gateway for unified access — Modbus/S7/OPC UA/MQTT... full coverage                                      |
 | AI models are trained once and never change                          | 3 preset models **learn out of the box**, getting more accurate over time, precision evolves from 60% to 90% |
 
+> ⚠️ **AI-01 Honesty Note**: The bundled preset `.onnx` files are **uncalibrated baseline
+> skeletons** (Identity pass-through graphs), not trained weights. The "self-learning" is a
+> statistical baseline (Z-score/EWMA) that adapts from on-site data. Until enough field samples
+> have been collected, inference output has **no physical/statistical meaning** and must not be
+> used for critical alarm linkage.
+>
+> ⚠️ **AI-02 Note**: The Vision AI secondary-confirmation pipeline requires the video driver,
+> which is **removed in the community edition** (stub mode). Do not rely on video double-check
+> in community deployments.
+
 ***
 
 ## 🚀 Quick Start

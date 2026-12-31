@@ -1077,6 +1077,9 @@ class OmronFinsDriver(DriverPlugin):
                             driver._UDP_BACKOFF_BASE * (2**attempt),
                             driver._UDP_BACKOFF_CAP,
                         )
+                        # DRV-01 说明: 此处同步 sleep 仅在 FINS 独立线程池中执行
+                        # （见 _run_in_thread，event loop 不经过此处），且上限为
+                        # 3 次重传 × 200ms ≈ 0.6s，不会阻塞事件循环或全局线程池
                         time.sleep(backoff)
                         continue
                     # 重传耗尽 → 抛出最后一次超时

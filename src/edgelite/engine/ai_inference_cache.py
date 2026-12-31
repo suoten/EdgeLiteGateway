@@ -39,8 +39,16 @@ class InferenceCache:
         self._misses = 0
 
     @staticmethod
-    def _make_key(model_id: str, input_data: list[float]) -> str:
+    def _make_key(model_id: str, input_data: Any) -> str:
         """生成缓存键: model_id + input_data 的哈希"""
+        # AI-02 修复: ndarray 输入用字节哈希——逐元素格式化 15 万元素的视频帧
+        # （约数十毫秒级）会吞掉缓存收益；list 输入保持原行为
+        if hasattr(input_data, "tobytes") and not isinstance(input_data, (str, bytes)):
+            try:
+                data_hash = hashlib.md5(input_data.astype("float32").tobytes()).hexdigest()
+                return f"{model_id}:{data_hash}"
+            except (AttributeError, ValueError):
+                pass  # 非 ndarray 的 duck type，回退到逐元素路径
         # 将 input_data 转为 bytes 再哈希
         data_str = f"{model_id}:{','.join(f'{v:.6f}' for v in input_data)}"
         return hashlib.md5(data_str.encode()).hexdigest()
