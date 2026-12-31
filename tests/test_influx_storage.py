@@ -303,7 +303,7 @@ class TestWritePoint:
         storage._available = True
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_point("dev1", "temp", 23.5)
         assert result is True
 
@@ -313,7 +313,7 @@ class TestWritePoint:
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_point("dev1", "temp", float("nan"))
         assert result is False
 
@@ -322,7 +322,7 @@ class TestWritePoint:
         storage._available = True
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_point("dev1", "temp", float("inf"))
         assert result is False
 
@@ -336,7 +336,7 @@ class TestWritePoint:
             raise RuntimeError("write failed")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_write", new=AsyncMock()) as mock_fb,
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()),
         ):
@@ -363,7 +363,7 @@ class TestWritePoint:
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
         ts = datetime.now(UTC)
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_point("dev1", "temp", 23.5, timestamp=ts)
         assert result is True
 
@@ -381,7 +381,7 @@ class TestWritePointsBatch:
             {"device_id": "d1", "point_name": "t", "value": 1.0},
             {"device_id": "d2", "point_name": "t", "value": 2.0},
         ]
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch(records)
         assert result is True
 
@@ -390,7 +390,7 @@ class TestWritePointsBatch:
         storage._available = True
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch([])
         assert result is True
 
@@ -405,7 +405,7 @@ class TestWritePointsBatch:
             raise RuntimeError("batch fail")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_batch_write", new=AsyncMock()) as mock_fb,
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()),
         ):
@@ -446,7 +446,7 @@ class TestQueryPoints:
         storage._query_api = MagicMock()
         tables = []
         storage._query_api.query = MagicMock(return_value=tables)
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=tables)):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=tables)):
             # max_points=0 → 钳制为 1；不会因 0 崩溃
             await storage.query_points("d1", "t", "-1h", max_points=0)
             await storage.query_points("d1", "t", "-1h", max_points=999999)
@@ -462,7 +462,7 @@ class TestQueryPoints:
         table = MagicMock()
         table.records = [record]
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h")
@@ -478,7 +478,7 @@ class TestQueryPoints:
         async def boom(*a, **kw):
             raise TimeoutError()
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage.query_points("d1", "t", "-1h")
         assert result == []
 
@@ -490,7 +490,7 @@ class TestQueryPoints:
         async def boom(*a, **kw):
             raise RuntimeError("query fail")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage.query_points("d1", "t", "-1h")
         assert result == []
 
@@ -631,7 +631,7 @@ class TestHealth:
         # mock _check_dns_connectivity_sync 返回足够成功数，再 mock probe client
         with (
             patch(
-                "edgelite.storage.influx_storage.asyncio.to_thread",
+                "edgelite.storage.influx_storage.run_in_pool",
                 new=AsyncMock(return_value=3),
             ),
             patch.object(storage, "_get_probe_client", new=AsyncMock()) as mock_pc,
@@ -1075,7 +1075,7 @@ class TestRetentionPolicy:
         storage._client = MagicMock()
         storage._buckets_api = MagicMock()
         storage._buckets_api.find_bucket_by_name.return_value = None
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=None)):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=None)):
             await storage._ensure_retention_policy()
 
     async def test_ensure_retention_secs_mismatch_applies(self, storage):
@@ -1086,7 +1086,7 @@ class TestRetentionPolicy:
         bucket.retention_rules.retention_secs = 86400  # 1天，配置30天
         storage._retention_days = 30
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=bucket)),
+            patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=bucket)),
             patch.object(storage, "_apply_retention_policy", new=AsyncMock()) as mock_apply,
         ):
             await storage._ensure_retention_policy()
@@ -1100,7 +1100,7 @@ class TestRetentionPolicy:
         bucket.retention_rules.retention_secs = 0
         storage._retention_days = 30
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=bucket)),
+            patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=bucket)),
             patch.object(storage, "_apply_retention_policy", new=AsyncMock()) as mock_apply,
         ):
             await storage._ensure_retention_policy()
@@ -1115,7 +1115,7 @@ class TestRetentionPolicy:
         bucket.retention_rules.retention_secs = expected_secs
         storage._retention_days = 30
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=bucket)),
+            patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=bucket)),
             patch.object(storage, "_apply_retention_policy", new=AsyncMock()) as mock_apply,
         ):
             await storage._ensure_retention_policy()
@@ -1129,7 +1129,7 @@ class TestRetentionPolicy:
         bucket.retention_rules = None
         storage._retention_days = 30
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock(return_value=bucket)),
+            patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock(return_value=bucket)),
             patch.object(storage, "_apply_retention_policy", new=AsyncMock()) as mock_apply,
         ):
             await storage._ensure_retention_policy()
@@ -1143,7 +1143,7 @@ class TestRetentionPolicy:
         async def boom(*a, **kw):
             raise RuntimeError("api error")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             await storage._ensure_retention_policy()
 
     async def test_apply_retention_policy_success(self, storage):
@@ -1165,7 +1165,7 @@ class TestRetentionPolicy:
         async def boom(*a, **kw):
             raise RuntimeError("patch fail")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             await storage._apply_retention_policy(bucket, 2592000)
 
 
@@ -1180,7 +1180,7 @@ class TestDeleteOldData:
         storage._client = MagicMock()
         delete_api = MagicMock()
         storage._client.delete_api.return_value = delete_api
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage._delete_old_data()
         assert result == 1
 
@@ -1200,7 +1200,7 @@ class TestDeleteOldData:
         async def boom(*a, **kw):
             raise RuntimeError("delete fail")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage._delete_old_data()
         assert result == 0
 
@@ -1219,7 +1219,7 @@ class TestDeleteOldData:
         storage._client = MagicMock()
         delete_api = MagicMock()
         storage._client.delete_api.return_value = delete_api
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.cleanup_expired_data()
         assert result == 1
 
@@ -1501,7 +1501,7 @@ class TestQueryPointsAggregation:
         table = MagicMock()
         table.records = [record]
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h", aggregate="1m", agg_fn="max")
@@ -1514,7 +1514,7 @@ class TestQueryPointsAggregation:
         table = MagicMock()
         table.records = []
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h", aggregate="1m", agg_fn="invalid_fn")
@@ -1527,7 +1527,7 @@ class TestQueryPointsAggregation:
         table = MagicMock()
         table.records = []
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-2h", stop="-1h")
@@ -1540,7 +1540,7 @@ class TestQueryPointsAggregation:
         table = MagicMock()
         table.records = []
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h", offset=10)
@@ -1560,7 +1560,7 @@ class TestQueryPointsAggregation:
         table = MagicMock()
         table.records = []
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h", max_points="not_a_number")
@@ -1582,7 +1582,7 @@ class TestQueryLatestSuccess:
         table = MagicMock()
         table.records = [record]
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_latest("dev1", ["temp"])
@@ -1600,7 +1600,7 @@ class TestQueryLatestSuccess:
         table = MagicMock()
         table.records = [record]
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_latest("dev1")
@@ -1614,7 +1614,7 @@ class TestQueryLatestSuccess:
         async def boom(*a, **kw):
             raise TimeoutError()
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage.query_latest("dev1", ["temp"])
         assert result == {}
 
@@ -1626,7 +1626,7 @@ class TestQueryLatestSuccess:
         async def boom(*a, **kw):
             raise RuntimeError("query err")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage.query_latest("dev1", ["temp"])
         assert result == {}
 
@@ -1669,7 +1669,7 @@ class TestSyncBatchMore:
             {"id": 2, "value": 25.5, "device_id": "d", "point_name": "t"},
         ]
         storage._sqlite_ts.sync_completed.return_value = True
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage._sync_batch()
         assert result == 1
 
@@ -1687,7 +1687,7 @@ class TestSyncBatchMore:
         async def boom(*a, **kw):
             raise RuntimeError("write fail")
 
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom):
+        with patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom):
             result = await storage._sync_batch()
         assert result == 0
         assert storage._last_uploaded_max_id == 5
@@ -1703,7 +1703,7 @@ class TestSyncBatchMore:
             {"id": 7, "value": 25.5, "device_id": "d", "point_name": "t"},
         ]
         storage._sqlite_ts.sync_completed.return_value = False
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage._sync_batch()
         assert result == 1
         assert storage._last_uploaded_max_id == 7
@@ -1719,7 +1719,7 @@ class TestSyncBatchMore:
             {"id": 3, "value": None, "device_id": "d", "point_name": "t"},
         ]
         storage._sqlite_ts.sync_completed.return_value = True
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage._sync_batch()
         assert result == 0
         assert storage._last_uploaded_max_id == 0
@@ -1759,7 +1759,7 @@ class TestNetworkStatusMore:
         """DNS 成功数为 1 时返回 weak"""
         with (
             patch(
-                "edgelite.storage.influx_storage.asyncio.to_thread",
+                "edgelite.storage.influx_storage.run_in_pool",
                 new=AsyncMock(return_value=1),
             ),
         ):
@@ -1770,7 +1770,7 @@ class TestNetworkStatusMore:
         """DNS 全部失败时返回 offline"""
         with (
             patch(
-                "edgelite.storage.influx_storage.asyncio.to_thread",
+                "edgelite.storage.influx_storage.run_in_pool",
                 new=AsyncMock(return_value=0),
             ),
         ):
@@ -1781,7 +1781,7 @@ class TestNetworkStatusMore:
         """HTTP 非 200 时返回 weak"""
         with (
             patch(
-                "edgelite.storage.influx_storage.asyncio.to_thread",
+                "edgelite.storage.influx_storage.run_in_pool",
                 new=AsyncMock(return_value=3),
             ),
             patch.object(storage, "_get_probe_client", new=AsyncMock()) as mock_pc,
@@ -1798,7 +1798,7 @@ class TestNetworkStatusMore:
         """HTTP 异常时返回 weak"""
         with (
             patch(
-                "edgelite.storage.influx_storage.asyncio.to_thread",
+                "edgelite.storage.influx_storage.run_in_pool",
                 new=AsyncMock(return_value=3),
             ),
             patch.object(storage, "_get_probe_client", new=AsyncMock()) as mock_pc,
@@ -2026,7 +2026,7 @@ class TestWritePointFailCount:
             raise RuntimeError("write err")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_write", new=AsyncMock()),
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()) as mock_enter,
         ):
@@ -2046,7 +2046,7 @@ class TestWritePointFailCount:
             raise RuntimeError("write err")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_write", new=AsyncMock()),
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()) as mock_enter,
         ):
@@ -2065,7 +2065,7 @@ class TestWritePointsBatchMore:
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
         records = [{"device_id": "d", "point_name": "p", "value": float(i)} for i in range(10001)]
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch(records)
         assert result is True
 
@@ -2080,7 +2080,7 @@ class TestWritePointsBatchMore:
             {"device_id": "d", "point_name": "p", "value": None},
             {"device_id": "d", "point_name": "p", "value": 3.0},
         ]
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch(records)
         assert result is True
 
@@ -2090,7 +2090,7 @@ class TestWritePointsBatchMore:
         storage._write_api = MagicMock()
         storage._sync_write_api = storage._write_api
         records = [{"device_id": "", "point_name": "p", "value": 1.0}]
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch(records)
         assert result is True
 
@@ -2103,7 +2103,7 @@ class TestWritePointsBatchMore:
             {"device_id": "d", "point_name": "p", "value": float("nan")},
             {"device_id": "d", "point_name": "p", "value": 3.0},
         ]
-        with patch("edgelite.storage.influx_storage.asyncio.to_thread", new=AsyncMock()):
+        with patch("edgelite.storage.influx_storage.run_in_pool", new=AsyncMock()):
             result = await storage.write_points_batch(records)
         assert result is True
 
@@ -2118,7 +2118,7 @@ class TestWritePointsBatchMore:
             raise RuntimeError("write err")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_batch_write", new=AsyncMock()),
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()) as mock_enter,
         ):
@@ -2504,7 +2504,7 @@ class TestEdgeBranches:
             raise RuntimeError("write err")
 
         with (
-            patch("edgelite.storage.influx_storage.asyncio.to_thread", side_effect=boom),
+            patch("edgelite.storage.influx_storage.run_in_pool", side_effect=boom),
             patch.object(storage, "_fallback_write", new=AsyncMock()),
             patch.object(storage, "_enter_fallback_mode", new=AsyncMock()) as mock_enter,
         ):
@@ -2568,7 +2568,7 @@ class TestEdgeBranches:
         table = MagicMock()
         table.records = []
         with patch(
-            "edgelite.storage.influx_storage.asyncio.to_thread",
+            "edgelite.storage.influx_storage.run_in_pool",
             new=AsyncMock(return_value=[table]),
         ):
             result = await storage.query_points("d1", "t", "-1h", offset="not_a_number")
