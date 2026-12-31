@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from edgelite.pools import run_in_pool
+
 try:
     import defusedxml.ElementTree as _ET
 
@@ -276,7 +278,7 @@ class OnvifDriver(DriverPlugin):
         if not media:
             return []
         try:
-            profiles = await asyncio.wait_for(asyncio.to_thread(media.GetProfiles), timeout=self._get_read_timeout())
+            profiles = await asyncio.wait_for(run_in_pool("onvif", media.GetProfiles), timeout=self._get_read_timeout())
             result = []
             for p in profiles or []:
                 result.append({"token": p.token, "name": getattr(p, "Name", "")})
@@ -348,7 +350,7 @@ class OnvifDriver(DriverPlugin):
                 def _resolve_dns(hostname):
                     return _socket.getaddrinfo(hostname, None, _socket.AF_INET, _socket.SOCK_STREAM)
 
-                resolved_ips = await asyncio.to_thread(_resolve_dns, hostname)
+                resolved_ips = await run_in_pool("onvif", _resolve_dns, hostname)
                 for _, _, _, _, addr in resolved_ips:
                     resolved_ip = ipaddress.ip_address(addr[0])
                     if (
@@ -407,7 +409,7 @@ class OnvifDriver(DriverPlugin):
         if not ptz:
             return {}
         try:
-            configs = await asyncio.wait_for(asyncio.to_thread(ptz.GetConfigurations), timeout=self._get_read_timeout())
+            configs = await asyncio.wait_for(run_in_pool("onvif", ptz.GetConfigurations), timeout=self._get_read_timeout())
             for cfg in configs if isinstance(configs, list) else [configs]:
                 token = getattr(cfg, "token", "")
                 if token != profile_token:
@@ -495,7 +497,7 @@ class OnvifDriver(DriverPlugin):
         try:
             # 启动时的 config 作为默认设备，建立独立相机实例
             cam = await asyncio.wait_for(
-                asyncio.to_thread(self._create_camera, config), timeout=30.0
+                run_in_pool("onvif", self._create_camera, config), timeout=30.0
             )  # FIXED-P1: 添加超时保护，防止ONVIF相机创建无限阻塞
             self._setup_digest_nonce(cam, "_default")
             self._cams["_default"] = cam
@@ -582,7 +584,7 @@ class OnvifDriver(DriverPlugin):
                             ):  # FIXED-P2: soap_client为None时跳过
                                 transport = soap_client.get_transport()
                                 if transport is not None:
-                                    await asyncio.to_thread(transport.close)
+                                    await run_in_pool("onvif", transport.close)
                         except Exception as e:
                             logger.debug("ONVIF关闭传输失败: %s", e)
             self._cams.clear()
@@ -635,7 +637,7 @@ class OnvifDriver(DriverPlugin):
         }
         try:
             cam = await asyncio.wait_for(
-                asyncio.to_thread(self._create_camera, config), timeout=30.0
+                run_in_pool("onvif", self._create_camera, config), timeout=30.0
             )  # FIXED-P1: 添加超时保护，防止ONVIF相机创建无限阻塞
             self._setup_digest_nonce(cam, device_id)
             self._cams[device_id] = cam
@@ -668,7 +670,7 @@ class OnvifDriver(DriverPlugin):
         try:
             discover_timeout = float(config.get("timeout", 5.0))
             devices = await asyncio.wait_for(
-                asyncio.to_thread(self._ws_discover),
+                run_in_pool("onvif", self._ws_discover),
                 timeout=discover_timeout,
             )
             return devices
@@ -815,7 +817,7 @@ class OnvifDriver(DriverPlugin):
                             )  # FIXED-P2: 原问题-异常被静默吞没，添加日志记录
                     return None
 
-                blocked_ip = await asyncio.to_thread(_check_ip)
+                blocked_ip = await run_in_pool("onvif", _check_ip)
                 if blocked_ip:
                     self._log_error(device_id, "ERR_ONVIF_RTSP_PRIVATE_IP", f"host={hostname} ip={blocked_ip}")
                     return ""
@@ -844,7 +846,7 @@ class OnvifDriver(DriverPlugin):
 
         try:
             url = await asyncio.wait_for(
-                asyncio.to_thread(_sync_get_url, resolved_token), timeout=self._get_read_timeout()
+                run_in_pool("onvif", _sync_get_url, resolved_token), timeout=self._get_read_timeout()
             )
             return await self._validate_rtsp_url(url, device_id)
         except Exception as e:
@@ -853,7 +855,7 @@ class OnvifDriver(DriverPlugin):
                 for alt in profiles[1:]:
                     try:
                         url = await asyncio.wait_for(
-                            asyncio.to_thread(_sync_get_url, alt["token"]), timeout=self._get_read_timeout()
+                            run_in_pool("onvif", _sync_get_url, alt["token"]), timeout=self._get_read_timeout()
                         )
                         validated = await self._validate_rtsp_url(url, device_id)
                         if validated:
@@ -881,7 +883,7 @@ class OnvifDriver(DriverPlugin):
             ptz.ContinuousMove({"ProfileToken": profile_token, "Velocity": velocity})
 
         try:
-            await asyncio.wait_for(asyncio.to_thread(_sync_move), timeout=self._get_ptz_timeout())
+            await asyncio.wait_for(run_in_pool("onvif", _sync_move), timeout=self._get_ptz_timeout())
             return True
         except Exception as e:
             self._log_error(device_id, "ERR_ONVIF_PTZ_CONTINUOUS_FAILED", str(e))
@@ -902,7 +904,7 @@ class OnvifDriver(DriverPlugin):
             ptz.AbsoluteMove({"ProfileToken": profile_token, "Position": position})
 
         try:
-            await asyncio.wait_for(asyncio.to_thread(_sync_move), timeout=self._get_ptz_timeout())
+            await asyncio.wait_for(run_in_pool("onvif", _sync_move), timeout=self._get_ptz_timeout())
             return True
         except Exception as e:
             self._log_error(device_id, "ERR_ONVIF_PTZ_ABSOLUTE_FAILED", str(e))
@@ -923,7 +925,7 @@ class OnvifDriver(DriverPlugin):
             ptz.RelativeMove({"ProfileToken": profile_token, "Translation": translation})
 
         try:
-            await asyncio.wait_for(asyncio.to_thread(_sync_move), timeout=self._get_ptz_timeout())
+            await asyncio.wait_for(run_in_pool("onvif", _sync_move), timeout=self._get_ptz_timeout())
             return True
         except Exception as e:
             self._log_error(device_id, "ERR_ONVIF_PTZ_RELATIVE_FAILED", str(e))
@@ -936,7 +938,7 @@ class OnvifDriver(DriverPlugin):
 
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(ptz.Stop, ProfileToken=profile_token, PanTilt=True, Zoom=True),
+                run_in_pool("onvif", ptz.Stop, ProfileToken=profile_token, PanTilt=True, Zoom=True),
                 timeout=self._get_ptz_timeout(),
             )
             return True
@@ -957,7 +959,7 @@ class OnvifDriver(DriverPlugin):
             return resp.token if hasattr(resp, "token") else str(resp)
 
         try:
-            return await asyncio.wait_for(asyncio.to_thread(_sync), timeout=self._get_ptz_timeout())
+            return await asyncio.wait_for(run_in_pool("onvif", _sync), timeout=self._get_ptz_timeout())
         except Exception as e:
             self._log_error(device_id, "ERR_ONVIF_PRESET_SET_FAILED", str(e))
             return None
@@ -968,7 +970,7 @@ class OnvifDriver(DriverPlugin):
             return False
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(ptz.GotoPreset, {"ProfileToken": profile_token, "PresetToken": preset_token}),
+                run_in_pool("onvif", ptz.GotoPreset, {"ProfileToken": profile_token, "PresetToken": preset_token}),
                 timeout=self._get_ptz_timeout(),
             )
             return True
@@ -982,7 +984,7 @@ class OnvifDriver(DriverPlugin):
             return False
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(ptz.RemovePreset, {"ProfileToken": profile_token, "PresetToken": preset_token}),
+                run_in_pool("onvif", ptz.RemovePreset, {"ProfileToken": profile_token, "PresetToken": preset_token}),
                 timeout=self._get_ptz_timeout(),
             )
             return True
@@ -996,7 +998,7 @@ class OnvifDriver(DriverPlugin):
             return []
         try:
             resp = await asyncio.wait_for(
-                asyncio.to_thread(ptz.GetPresets, {"ProfileToken": profile_token}), timeout=self._get_ptz_timeout()
+                run_in_pool("onvif", ptz.GetPresets, {"ProfileToken": profile_token}), timeout=self._get_ptz_timeout()
             )
             presets = []
             if hasattr(resp, "Preset"):
@@ -1026,7 +1028,7 @@ class OnvifDriver(DriverPlugin):
             return resp.Uri if hasattr(resp, "Uri") else str(resp)
 
         try:
-            uri = await asyncio.wait_for(asyncio.to_thread(_sync, resolved_token), timeout=self._get_read_timeout())
+            uri = await asyncio.wait_for(run_in_pool("onvif", _sync, resolved_token), timeout=self._get_read_timeout())
             self._snapshot_uri_cache[cache_key] = (uri, time.monotonic())
             if len(self._snapshot_uri_cache) > 10000:  # FIXED-P2: 缓存容量限制
                 for k in list(self._snapshot_uri_cache.keys())[:2000]:
@@ -1039,7 +1041,7 @@ class OnvifDriver(DriverPlugin):
                     try:
                         alt_key = f"{device_id}:{alt['token']}"
                         uri = await asyncio.wait_for(
-                            asyncio.to_thread(_sync, alt["token"]), timeout=self._get_read_timeout()
+                            run_in_pool("onvif", _sync, alt["token"]), timeout=self._get_read_timeout()
                         )
                         self._snapshot_uri_cache[alt_key] = (uri, time.monotonic())
                         if len(self._snapshot_uri_cache) > 10000:  # FIXED-P2: 缓存容量限制
@@ -1064,10 +1066,10 @@ class OnvifDriver(DriverPlugin):
             return False
         try:
             event_service = await asyncio.wait_for(
-                asyncio.to_thread(cam.create_events_service), timeout=15.0
+                run_in_pool("onvif", cam.create_events_service), timeout=15.0
             )  # FIXED-P2: 添加超时保护
             await asyncio.wait_for(
-                asyncio.to_thread(event_service.CreatePullPointSubscription), timeout=15.0
+                run_in_pool("onvif", event_service.CreatePullPointSubscription), timeout=15.0
             )  # FIXED-P2: 添加超时保护
             logger.info("[onvif] device=%s code=EVENT_SUBSCRIBED msg=PullPoint subscription created", device_id)
             return True
@@ -1118,7 +1120,7 @@ class OnvifDriver(DriverPlugin):
                         ptz = self._ensure_ptz(device_id)
                         if ptz:
                             status_resp = await asyncio.wait_for(
-                                asyncio.to_thread(ptz.GetStatus, {"ProfileToken": token}),
+                                run_in_pool("onvif", ptz.GetStatus, {"ProfileToken": token}),
                                 timeout=self._get_read_timeout(),
                             )
                             raw = self._parse_ptz_status(status_resp)
@@ -1305,7 +1307,7 @@ class OnvifDriver(DriverPlugin):
                     if soap_client is not None and hasattr(soap_client, "get_transport"):
                         transport = soap_client.get_transport()
                         if transport:
-                            await asyncio.to_thread(
+                            await run_in_pool("onvif",
                                 transport.close
                             )  # FIXED-P0: 同步transport.close()通过to_thread执行，避免阻塞事件循环
             except Exception as e:
@@ -1333,7 +1335,7 @@ class OnvifDriver(DriverPlugin):
                     continue
                 try:
                     await asyncio.wait_for(
-                        asyncio.to_thread(cam.devicemgmt.GetDeviceInformation),
+                        run_in_pool("onvif", cam.devicemgmt.GetDeviceInformation),
                         timeout=self._get_read_timeout(),
                     )
                     fail_counts[device_id] = 0
@@ -1407,7 +1409,7 @@ class OnvifDriver(DriverPlugin):
                         if soap_client is not None and hasattr(soap_client, "get_transport"):
                             transport = soap_client.get_transport()
                             if transport is not None:
-                                await asyncio.to_thread(transport.close)
+                                await run_in_pool("onvif", transport.close)
                 except Exception as e:
                     logger.debug("[onvif] close camera error: %s", e)
                 self._cams[device_id] = None
@@ -1415,7 +1417,7 @@ class OnvifDriver(DriverPlugin):
                 self._ptzs[device_id] = None
 
             try:
-                new_cam = await asyncio.wait_for(asyncio.to_thread(self._create_camera, config), timeout=30.0)
+                new_cam = await asyncio.wait_for(run_in_pool("onvif", self._create_camera, config), timeout=30.0)
                 self._cams[device_id] = new_cam
                 self._setup_digest_nonce(new_cam, device_id)
                 self._medias[device_id] = None
@@ -1440,7 +1442,7 @@ class OnvifDriver(DriverPlugin):
                             if soap_client is not None and hasattr(soap_client, "get_transport"):
                                 transport = soap_client.get_transport()
                                 if transport is not None:
-                                    await asyncio.to_thread(transport.close)
+                                    await run_in_pool("onvif", transport.close)
                     except Exception as inner_e:
                         logger.warning("[onvif] operation failed: %s", inner_e)
                     self._cams[device_id] = None

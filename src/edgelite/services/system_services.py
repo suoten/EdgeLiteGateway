@@ -31,6 +31,8 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 
+from edgelite.pools import run_in_pool
+
 logger = logging.getLogger(__name__)
 
 import contextlib
@@ -374,7 +376,7 @@ class ConfigBackupService:
         content_json = json.dumps(backup_content, indent=2, ensure_ascii=False, default=str)
         # FIXED(严重): 原代码 backup_file.write_text 同步阻塞事件循环，大备份文件写入期间服务卡顿
         # 修复-用 asyncio.to_thread 包装同步文件 I/O
-        await asyncio.to_thread(backup_file.write_text, content_json, encoding="utf-8")
+        await run_in_pool("db", backup_file.write_text, content_json, encoding="utf-8")
         # 安全加固: 备份文件含敏感配置，限制为属主可读写，防止其他用户读取
         os.chmod(backup_file, 0o600)
 
@@ -393,7 +395,7 @@ class ConfigBackupService:
             else:
                 updated_meta[k] = v
         backup_content["metadata"] = updated_meta
-        await asyncio.to_thread(
+        await run_in_pool("db",
             backup_file.write_text,
             json.dumps(backup_content, indent=2, ensure_ascii=False, default=str),
             encoding="utf-8",
@@ -909,7 +911,7 @@ class LogRotationService:
             log_file.unlink()
 
         try:
-            await asyncio.to_thread(_do_compress)
+            await run_in_pool("db", _do_compress)
             logger.info("Log backup compressed: %s -> %s", log_file.name, compressed_path.name)
         except Exception as e:
             logger.error("Log compression failed for %s: %s", log_file.name, e)
@@ -942,7 +944,7 @@ class LogRotationService:
             log_file.write_text("", encoding="utf-8")
 
         try:
-            await asyncio.to_thread(_do_rotate)
+            await run_in_pool("db", _do_rotate)
             logger.info("Log rotated: %s -> %s", log_file.name, rotated_path.name)
         except Exception as e:
             logger.error("Log rotation failed for %s: %s", log_file.name, e)
@@ -1050,7 +1052,6 @@ class ConfigAuditService:
         Primary path: write to main DB (transactional, ACID).
         Fallback: append to audit.jsonl if DB write fails.
         """
-        import asyncio
 
         async def _write():
             now = datetime.now(UTC)
@@ -1075,7 +1076,7 @@ class ConfigAuditService:
 
             if db is None:
                 # FIXED-P1: 原问题-async函数内直接调用同步文件写阻塞事件循环；改为asyncio.to_thread
-                await asyncio.to_thread(_write_fallback_jsonl, entry_dict)
+                await run_in_pool("db", _write_fallback_jsonl, entry_dict)
                 return _dict_to_audit_entry(entry_dict)
 
             try:
@@ -1115,7 +1116,7 @@ class ConfigAuditService:
                     audit_id,
                 )
                 # FIXED-P1: 原问题-async函数内直接调用同步文件写阻塞事件循环；改为asyncio.to_thread
-                await asyncio.to_thread(_write_fallback_jsonl, entry_dict)
+                await run_in_pool("db", _write_fallback_jsonl, entry_dict)
                 return _dict_to_audit_entry(entry_dict)
 
         return self._run_async_safe(_write, "Audit record_change failed")
@@ -1133,13 +1134,12 @@ class ConfigAuditService:
 
         All filtering is pushed to the SQL query so the DB does the work.
         """
-        import asyncio
 
         async def _query():
             db = _get_db()
             if db is None:
                 # FIXED-P1: 原问题-async函数内直接调用同步文件读阻塞事件循环；改为asyncio.to_thread
-                return await asyncio.to_thread(
+                return await run_in_pool("db",
                     _query_jsonl_fallback,
                     user=user,
                     resource_type=resource_type,
@@ -1175,7 +1175,7 @@ class ConfigAuditService:
             except Exception as e:
                 logger.warning("Audit DB query failed, falling back to JSONL: %s", e)
                 # FIXED-P1: 原问题-async函数内直接调用同步文件读阻塞事件循环；改为asyncio.to_thread
-                return await asyncio.to_thread(
+                return await run_in_pool("db",
                     _query_jsonl_fallback,
                     user=user,
                     resource_type=resource_type,
@@ -1208,13 +1208,12 @@ class ConfigAuditService:
         end_time: str | None = None,
     ) -> int:
         """Count matching audit entries (for pagination)."""
-        import asyncio
 
         async def _count():
             db = _get_db()
             if db is None:
                 # FIXED-P1: 原问题-async函数内直接调用同步文件读阻塞事件循环；改为asyncio.to_thread
-                rows = await asyncio.to_thread(
+                rows = await run_in_pool("db",
                     _query_jsonl_fallback,
                     user=user,
                     resource_type=resource_type,
@@ -1301,7 +1300,6 @@ class ConfigAuditService:
 
     def cleanup_old_entries(self, days: int = 90) -> int:
         """Remove audit entries older than specified days. Returns count deleted."""
-        import asyncio
 
         async def _cleanup():
             db = _get_db()
@@ -1309,7 +1307,7 @@ class ConfigAuditService:
 
             if db is None:
                 # FIXED-P1: 原问题-async函数内直接调用同步文件读写阻塞事件循环；改为asyncio.to_thread
-                return await asyncio.to_thread(_cleanup_jsonl_fallback, days)
+                return await run_in_pool("db", _cleanup_jsonl_fallback, days)
 
             try:
                 async with db.write_lock, db.get_session() as session:

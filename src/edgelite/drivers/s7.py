@@ -37,6 +37,7 @@ from edgelite.drivers.s7_ts_store import (  # FIXED-P0: 导入S7TsStore和S7Offl
 )
 from edgelite.error_codes import S7DriverErrors
 from edgelite.packet_recorder import record_packet
+from edgelite.pools import run_in_pool
 from edgelite.services.i18n import t as _t
 
 logger = logging.getLogger(__name__)
@@ -404,7 +405,7 @@ class S7Driver(DriverPlugin):
                 elif old_client is not None:
                     with contextlib.suppress(Exception):
                         await asyncio.wait_for(
-                            asyncio.to_thread(old_client.disconnect),
+                            run_in_pool("s7", old_client.disconnect),
                             timeout=2.0,
                         )
                 self._s7_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="s7-snap7-")
@@ -431,7 +432,7 @@ class S7Driver(DriverPlugin):
             if old_client is not None:
                 try:
                     await asyncio.wait_for(
-                        asyncio.to_thread(old_client.disconnect),
+                        run_in_pool("s7", old_client.disconnect),
                         timeout=5.0,
                     )
                 except TimeoutError:
@@ -765,7 +766,7 @@ class S7Driver(DriverPlugin):
             self._hb_reconnect_count = 0
             self._hb_exhausted = False
             self._hb_permanent_offline = False  # FIXED-P2: 重置永久离线标记，允许restart后心跳启动
-            await asyncio.to_thread(
+            await run_in_pool("s7",
                 self._save_permanent_offline_state
             )  # FIXED-P0: 持久化清除，防止重启后从JSON加载旧状态导致驱动永远无法重连
             self._long_retry_level = 0  # FIXED-P2: 重置渐进式重连等级，防止restart后首次重连间隔过长
@@ -800,7 +801,7 @@ class S7Driver(DriverPlugin):
         # FIXED-P2: 永久离线后检测连接恢复，重置状态并重启心跳Task
         if self._hb_permanent_offline and await self._is_connected():
             self._hb_permanent_offline = False
-            await asyncio.to_thread(self._save_permanent_offline_state)  # FIXED-P1: 同步清除持久化的永久离线状态
+            await run_in_pool("s7", self._save_permanent_offline_state)  # FIXED-P1: 同步清除持久化的永久离线状态
             self._hb_exhausted = False
             self._hb_reconnect_count = 0
             # FIXED-P1: 重置所有退避/重试状态，防止恢复后首次心跳失败使用过期退避参数
@@ -1778,11 +1779,11 @@ class S7Driver(DriverPlugin):
                     client = snap7.client.Client()
                     client.set_connection_params(ip_addr, 0, 0)  # type: ignore[call-arg]  # snap7 stubs inaccurate
                     await asyncio.wait_for(
-                        asyncio.to_thread(client.connect, ip_addr, rack, slot),
+                        run_in_pool("s7", client.connect, ip_addr, rack, slot),
                         timeout=timeout + 1,
                     )
                     try:
-                        info = await asyncio.to_thread(client.get_cpu_info)
+                        info = await run_in_pool("s7", client.get_cpu_info)
                         model = info.ModuleName if hasattr(info, "ModuleName") else ""
                         serial = info.SerialNumber if hasattr(info, "SerialNumber") else ""
                     except Exception as e:
@@ -1811,7 +1812,7 @@ class S7Driver(DriverPlugin):
                 finally:
                     if client:
                         try:
-                            await asyncio.wait_for(asyncio.to_thread(client.disconnect), timeout=5.0)
+                            await asyncio.wait_for(run_in_pool("s7", client.disconnect), timeout=5.0)
                         except TimeoutError:
                             try:
                                 client.destroy()  # FIXED-P2: disconnect超时后仍调用destroy释放C层资源
@@ -2093,7 +2094,7 @@ class S7Driver(DriverPlugin):
                             self._long_retry_level = 0  # S7-MED-001: 重置渐进等级
                             self._hb_first_fail_time = 0.0  # FIXED-P1: 重置首次失败时间
                             self._hb_permanent_offline = False  # FIXED-P1: 重连成功清除永久离线标记
-                            await asyncio.to_thread(
+                            await run_in_pool("s7",
                                 self._save_permanent_offline_state
                             )  # FIXED-P1: 同步清除持久化的永久离线状态
                             logger.info(
@@ -2106,7 +2107,7 @@ class S7Driver(DriverPlugin):
                                 self._hb_first_fail_time = time.monotonic()  # FIXED-P1: 记录首次失败时间
                             elif (time.monotonic() - self._hb_first_fail_time) > self._HB_MAX_TOTAL_RECONNECT_DURATION:
                                 self._hb_permanent_offline = True  # FIXED-P1: 超过24小时标记永久离线
-                                await asyncio.to_thread(
+                                await run_in_pool("s7",
                                     self._save_permanent_offline_state
                                 )  # FIXED-P1: 持久化永久离线状态，进程重启后保留
                                 self._set_conn_state(ConnectionState.OFFLINE.value)
@@ -2495,11 +2496,11 @@ class S7Driver(DriverPlugin):
             timeout = self._config.get("connect_timeout", self._DEFAULT_CONNECT_TIMEOUT)
             probe_client.set_connection_params(self._primary_ip, 0, 0, timeout)  # type: ignore[call-arg]  # snap7 stubs inaccurate
             await asyncio.wait_for(
-                asyncio.to_thread(probe_client.connect, self._primary_ip, rack, slot),
+                run_in_pool("s7", probe_client.connect, self._primary_ip, rack, slot),
                 timeout=timeout + 2,
             )
             try:
-                await asyncio.wait_for(asyncio.to_thread(probe_client.disconnect), timeout=5.0)
+                await asyncio.wait_for(run_in_pool("s7", probe_client.disconnect), timeout=5.0)
             except (TimeoutError, Exception) as e:
                 logger.warning("[s7] probe_primary_link failed: %s", e)  # FIXED-P2: 原问题-异常被静默吞没，添加日志记录
             self._redundancy.mark_primary_healthy(device_id)

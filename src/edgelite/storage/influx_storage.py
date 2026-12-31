@@ -29,6 +29,7 @@ from influxdb_client.client.write_api import SYNCHRONOUS
 
 from edgelite.config import get_config
 from edgelite.constants import _INFLUX_CONNECT_TIMEOUT_MS, _INFLUX_WRITE_TIMEOUT_S
+from edgelite.pools import run_in_pool
 from edgelite.storage.sqlite_ts import SqliteTimeSeriesStorage
 
 logger = logging.getLogger(__name__)
@@ -194,7 +195,7 @@ class InfluxDBStorage:
                 last_error = None
                 for attempt in range(3):
                     try:
-                        await asyncio.to_thread(self._emergency_db_write, item)
+                        await run_in_pool("influx", self._emergency_db_write, item)
                         write_success = True
                         break
                     except (sqlite3.OperationalError, sqlite3.DatabaseError) as db_err:
@@ -242,7 +243,7 @@ class InfluxDBStorage:
                 last_error = None
                 for attempt in range(3):
                     try:
-                        await asyncio.to_thread(self._emergency_db_write_batch, items)
+                        await run_in_pool("influx", self._emergency_db_write_batch, items)
                         write_success = True
                         break
                     except (sqlite3.OperationalError, sqlite3.DatabaseError) as db_err:
@@ -279,7 +280,7 @@ class InfluxDBStorage:
         try:
             fallback_path = self._emergency_db_path.replace(".db", ".fallback.jsonl")
             line = json.dumps(item, ensure_ascii=False, default=str) + "\n"
-            await asyncio.to_thread(self._append_line, fallback_path, line)
+            await run_in_pool("influx", self._append_line, fallback_path, line)
         except Exception as e:
             logger.warning("Emergency fallback file write failed: %s", e)
 
@@ -307,7 +308,7 @@ class InfluxDBStorage:
         if self._emergency_db is None:
             return
         try:
-            rows = await asyncio.to_thread(  # FIXED-P2: 仅SQLite读取在线程池，deque操作在事件循环线程
+            rows = await run_in_pool("influx",   # FIXED-P2: 仅SQLite读取在线程池，deque操作在事件循环线程
                 self._emergency_db.execute,
                 # FIXED-BugR4X: 原问题-SELECT不获取id，恢复后无法删除已恢复行；修复-获取id用于删除
                 "SELECT id, data FROM emergency_buffer ORDER BY id ASC",
@@ -329,7 +330,7 @@ class InfluxDBStorage:
                 logger.info("从SQLite恢复了%d条紧急缓冲数据", count)
             # FIXED-BugR4X: 原问题-恢复后不删除已恢复行，导致重复恢复和表膨胀；修复-恢复成功后删除已恢复行
             if max_id > 0:
-                await asyncio.to_thread(self._emergency_db_delete_restored, max_id)
+                await run_in_pool("influx", self._emergency_db_delete_restored, max_id)
         except Exception as e:
             logger.error("恢复紧急缓冲数据失败: %s", e)
 
@@ -351,17 +352,17 @@ class InfluxDBStorage:
         if not os.path.exists(fallback_path):
             return
         try:
-            lines = await asyncio.to_thread(self._read_fallback_file, fallback_path)
+            lines = await run_in_pool("influx", self._read_fallback_file, fallback_path)
             if not lines:
                 with contextlib.suppress(Exception):
-                    await asyncio.to_thread(os.remove, fallback_path)
+                    await run_in_pool("influx", os.remove, fallback_path)
                 return
             items = []
             for line in lines:
                 with contextlib.suppress(json.JSONDecodeError, TypeError):
                     items.append(json.loads(line))
             # 先删除文件再回放，若回放失败数据会重新写入fallback文件，避免数据丢失
-            await asyncio.to_thread(os.remove, fallback_path)
+            await run_in_pool("influx", os.remove, fallback_path)
             if items:
                 await self._buffer_extend_with_db(items)
                 logger.info("从fallback文件回放%d条紧急缓冲数据", len(items))
@@ -400,7 +401,7 @@ class InfluxDBStorage:
             # P0-4.4: 增强验证 — 先执行health()再执行ping()双重验证
             try:
                 health = await asyncio.wait_for(
-                    asyncio.to_thread(self._client.health),
+                    run_in_pool("influx", self._client.health),
                     timeout=_INFLUX_WRITE_TIMEOUT_S,  # FIXED: 原问题-timeout=5.0魔法数字
                 )
                 self._available = health.status == "pass"
@@ -412,7 +413,7 @@ class InfluxDBStorage:
             if self._available:
                 try:
                     ping_result = await asyncio.wait_for(
-                        asyncio.to_thread(self._client.ping),
+                        run_in_pool("influx", self._client.ping),
                         timeout=_INFLUX_WRITE_TIMEOUT_S,
                     )
                     if not ping_result:
@@ -526,7 +527,7 @@ class InfluxDBStorage:
         if not self._client or not self._buckets_api:
             return
         try:
-            bucket = await asyncio.to_thread(self._buckets_api.find_bucket_by_name, self._bucket)
+            bucket = await run_in_pool("influx", self._buckets_api.find_bucket_by_name, self._bucket)
             if bucket:
                 current_rp = getattr(bucket, "retention_rules", None)
                 expected_secs = self._retention_days * 86400
@@ -585,7 +586,7 @@ class InfluxDBStorage:
                     )
                 ]
             )
-            await asyncio.to_thread(
+            await run_in_pool("influx",
                 self._buckets_api._buckets_service.patch_buckets_id,
                 bucket.id,
                 patch_request,
@@ -629,7 +630,7 @@ class InfluxDBStorage:
             # FIXED: 使用字符串 predicate + start/stop 参数，兼容所有 influxdb_client 版本
             # 原代码使用 DeletePredicateRequest 对象，但不同版本 delete() 签名不一致导致 'bucket' 参数缺失
             cutoff_raw = datetime.now(UTC) - timedelta(days=self._retention_days)
-            await asyncio.to_thread(
+            await run_in_pool("influx",
                 lambda: delete_api.delete(
                     start="1970-01-01T00:00:00Z",
                     stop=cutoff_raw.isoformat(),
@@ -641,7 +642,7 @@ class InfluxDBStorage:
 
             # 2. 删除降采样数据（device_points_downsampled），按更长保留期删除
             cutoff_downsampled = datetime.now(UTC) - timedelta(days=downsample_retention_days)
-            await asyncio.to_thread(
+            await run_in_pool("influx",
                 lambda: delete_api.delete(
                     start="1970-01-01T00:00:00Z",
                     stop=cutoff_downsampled.isoformat(),
@@ -669,13 +670,13 @@ class InfluxDBStorage:
         # P1-3: 原 _write_api（缓冲式）已移除，仅关闭同步写入 API
         if self._sync_write_api:
             try:
-                await asyncio.to_thread(self._sync_write_api.close)
+                await run_in_pool("influx", self._sync_write_api.close)
             except Exception as e:
                 logger.warning("关闭 InfluxDB sync_write_api 失败: %s", e)
             self._sync_write_api = None
         if self._client:
             try:
-                await asyncio.to_thread(self._client.close)
+                await run_in_pool("influx", self._client.close)
             except Exception as e:
                 logger.warning("关闭 InfluxDB client 失败: %s", e)
             self._client = None
@@ -736,7 +737,7 @@ class InfluxDBStorage:
         if not self._client:
             return False
         try:
-            health = await asyncio.to_thread(self._client.health)
+            health = await run_in_pool("influx", self._client.health)
             is_healthy = health.status == "pass"
             if is_healthy:
                 was_unavailable = False
@@ -750,7 +751,7 @@ class InfluxDBStorage:
                         # P1-3: 连接恢复时仅重建 SYNCHRONOUS 写入 API
                         old_sync_write_api = self._sync_write_api
                         if old_sync_write_api is not None:
-                            await asyncio.to_thread(old_sync_write_api.close)
+                            await run_in_pool("influx", old_sync_write_api.close)
                         self._sync_write_api = self._client.write_api(write_options=SYNCHRONOUS)
                         self._query_api = self._client.query_api()
                         self._buckets_api = self._client.buckets_api()
@@ -785,7 +786,7 @@ class InfluxDBStorage:
                 # P1-3: 主写入路径统一走 SYNCHRONOUS _sync_write_api
                 if self._sync_write_api is None:
                     raise ConnectionError("InfluxDB sync write API is not available")
-                await asyncio.to_thread(self._sync_write_api.write, record)
+                await run_in_pool("influx", self._sync_write_api.write, record)
                 return
             except (ConnectionError, TimeoutError, OSError) as e:
                 last_exc = e
@@ -845,7 +846,7 @@ class InfluxDBStorage:
                 )
                 if timestamp:
                     point = point.time(timestamp)
-                await asyncio.to_thread(self._sync_write_api.write, bucket=self._bucket, record=point)
+                await run_in_pool("influx", self._sync_write_api.write, bucket=self._bucket, record=point)
                 async with self._state_lock:
                     self._fail_count = 0
                 return True
@@ -869,7 +870,7 @@ class InfluxDBStorage:
             if timestamp:
                 point = point.time(timestamp)
 
-            await asyncio.to_thread(self._sync_write_api.write, bucket=self._bucket, record=point)
+            await run_in_pool("influx", self._sync_write_api.write, bucket=self._bucket, record=point)
             async with (
                 self._state_lock
             ):  # FIXED-P2: _fail_count修改移入_state_lock，与available()/check_health()锁保护读取一致
@@ -1066,7 +1067,7 @@ class InfluxDBStorage:
             if not points:
                 return True
             # P1-3: 同步写入 API，错误立即抛出触发降级/缓存回写
-            await asyncio.to_thread(self._sync_write_api.write, bucket=self._bucket, record=points)
+            await run_in_pool("influx", self._sync_write_api.write, bucket=self._bucket, record=points)
             async with self._state_lock:  # FIXED-P2: _fail_count修改移入_state_lock
                 self._fail_count = 0
             return True
@@ -1231,7 +1232,7 @@ from(bucket: {safe_bucket})
             # FIXED-Bug30: 添加 30 秒超时保护，避免大范围查询永久挂起导致连接池耗尽
             # 对比 query_latest 已有 10 秒超时，query_points 缺失超时保护
             tables = await asyncio.wait_for(
-                asyncio.to_thread(self._query_api.query, flux, self._org),
+                run_in_pool("influx", self._query_api.query, flux, self._org),
                 timeout=30.0,
             )
             results = []
@@ -1327,7 +1328,7 @@ from(bucket: {safe_bucket})
 
         try:
             tables = await asyncio.wait_for(
-                asyncio.to_thread(self._query_api.query, flux, self._org),
+                run_in_pool("influx", self._query_api.query, flux, self._org),
                 timeout=10.0,
             )
             result = {}
@@ -1579,7 +1580,7 @@ from(bucket: {safe_bucket})
                         # available() 已校验 self._client 非 None
                         self._sync_write_api = cast(InfluxDBClient, self._client).write_api(write_options=SYNCHRONOUS)
                     try:
-                        await asyncio.to_thread(self._sync_write_api.write, bucket=self._bucket, record=points)
+                        await run_in_pool("influx", self._sync_write_api.write, bucket=self._bucket, record=points)
                     except Exception as write_err:
                         logger.error("增量同步写入InfluxDB失败，保留SQLite源数据: %s", write_err)
                         self._last_uploaded_max_id = max(self._last_uploaded_max_id, max_id)
@@ -1661,7 +1662,7 @@ from(bucket: {safe_bucket})
             dns_servers = [h.strip() for h in hosts_env.split(",") if h.strip()]
         else:
             dns_servers = ["8.8.8.8", "114.114.114.114", "1.1.1.1"]
-        success_count = await asyncio.to_thread(self._check_dns_connectivity_sync, dns_servers)
+        success_count = await run_in_pool("influx", self._check_dns_connectivity_sync, dns_servers)
 
         if success_count >= 2:
             # Also check HTTP heartbeat

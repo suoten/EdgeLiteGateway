@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from edgelite.pools import run_in_pool
+
 try:
     import numpy as np
 
@@ -249,7 +251,7 @@ class OnnxModelWrapper:
             def _create_session():
                 return ort.InferenceSession(self.model_path, providers=providers)
 
-            self.session = await asyncio.to_thread(_create_session)
+            self.session = await run_in_pool("cv", _create_session)
             self.status = "active"
             self.loaded_at = datetime.now(UTC)
             logger.info("Model loaded successfully: %s (%s)", self.model_id, self.model_name)  # FIXED-P3: 中文日志→英文
@@ -1633,7 +1635,7 @@ class AiInferenceEngine:
             return
 
         # R6-S-24: cv2.VideoCapture 是同步阻塞调用，包装到 asyncio.to_thread 中执行，避免阻塞事件循环
-        cap = await asyncio.to_thread(cv2.VideoCapture, video_url)
+        cap = await run_in_pool("cv", cv2.VideoCapture, video_url)
         if not cap.isOpened():
             yield {"error": f"Cannot open video: {video_url}", "frame": 0}
             return
@@ -1662,7 +1664,7 @@ class AiInferenceEngine:
             while max_frames == 0 or frame_count < max_frames:
                 # R6-S-24: cap.read() 是同步阻塞 I/O 调用，包装到 asyncio.to_thread 中执行，
                 # 避免在 async 函数中直接阻塞事件循环
-                ret, frame = await asyncio.to_thread(cap.read)
+                ret, frame = await run_in_pool("cv", cap.read)
                 if not ret:
                     break
                 frame_count += 1
@@ -1671,14 +1673,14 @@ class AiInferenceEngine:
 
                 # Preprocess: resize to model input dimensions
                 # R6-S-24: cv2.resize 同为阻塞调用，一并包装到 asyncio.to_thread 中执行
-                resized = await asyncio.to_thread(cv2.resize, frame, (model_w, model_h))
+                resized = await run_in_pool("cv", cv2.resize, frame, (model_w, model_h))
                 import numpy as np
 
                 # AI-02 修复: 补齐标准视觉预处理（OpenCV 默认 BGR 通道序，模型期望 RGB；
                 # 像素值归一化到 [0,1]），并以零拷贝 ndarray 直接传递——
                 # 旧实现 flatten().tolist() 会把一帧展开成约 15 万个 Python float 对象，
                 # 在边缘端造成巨大的内存与序列化开销
-                rgb = await asyncio.to_thread(cv2.cvtColor, resized, cv2.COLOR_BGR2RGB)
+                rgb = await run_in_pool("cv", cv2.cvtColor, resized, cv2.COLOR_BGR2RGB)
                 input_data = (rgb.astype(np.float32) / 255.0).reshape(-1)
 
                 # Inference

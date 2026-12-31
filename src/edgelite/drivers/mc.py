@@ -25,6 +25,7 @@ from typing import Any
 from edgelite.drivers.base import ConnectionState, DriverCapabilities, DriverPlugin, PointValue
 from edgelite.error_codes import McDriverErrors
 from edgelite.packet_recorder import record_packet
+from edgelite.pools import run_in_pool
 from edgelite.security.rbac import Permission, has_permission  # FIXED-P1: 写入权限检查所需
 from edgelite.services.i18n import t as _t
 
@@ -1778,7 +1779,7 @@ class McDriver(DriverPlugin):
                             self._probe_fail_count += 1
                             if probe is not None:  # FIXED-P2: probe连接失败时也尝试关闭，防止socket泄漏
                                 try:
-                                    await asyncio.to_thread(probe.close)
+                                    await run_in_pool("mc", probe.close)
                                 except Exception as e:
                                     logger.warning(
                                         "[mc] watchdog_loop failed: %s", e

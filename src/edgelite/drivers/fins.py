@@ -53,6 +53,7 @@ from edgelite.drivers.fins_ts_store import FinsOfflineSyncManager, FinsTsStore
 from edgelite.drivers.rule_store import RuleStore  # FIXED-P0: 导入规则存储
 from edgelite.error_codes import FinsDriverErrors
 from edgelite.packet_recorder import record_packet
+from edgelite.pools import run_in_pool
 from edgelite.services.i18n import t as i18n_t
 
 
@@ -600,7 +601,7 @@ class OmronFinsDriver(DriverPlugin):
                 c = self._client
                 if c is not None and hasattr(c, "fins_socket") and c.fins_socket is not None:
                     await asyncio.wait_for(
-                        asyncio.to_thread(c.fins_socket.close),
+                        run_in_pool("fins", c.fins_socket.close),
                         timeout=1.0,
                     )
                     logger.debug(
@@ -1514,7 +1515,7 @@ class OmronFinsDriver(DriverPlugin):
         if self._standby_client:
             try:
                 if self._standby_client.fins_socket is not None:  # FIXED-P0: fins_socket为None时跳过close
-                    await asyncio.wait_for(asyncio.to_thread(self._standby_client.fins_socket.close), timeout=5.0)
+                    await asyncio.wait_for(run_in_pool("fins", self._standby_client.fins_socket.close), timeout=5.0)
             except TimeoutError:
                 logger.warning("[fins] TCP writer close timeout (5s)")
             except asyncio.CancelledError:
@@ -1546,7 +1547,7 @@ class OmronFinsDriver(DriverPlugin):
             if self._client:
                 try:
                     if self._client.fins_socket is not None:  # FIXED-P0: fins_socket为None时跳过close
-                        await asyncio.wait_for(asyncio.to_thread(self._client.fins_socket.close), timeout=5.0)
+                        await asyncio.wait_for(run_in_pool("fins", self._client.fins_socket.close), timeout=5.0)
                 except TimeoutError:
                     logger.warning("[fins] TCP writer close timeout (5s)")
                 except asyncio.CancelledError:
@@ -2547,7 +2548,7 @@ class OmronFinsDriver(DriverPlugin):
                             logger.debug("[fins] failover shutdown failed: %s", e)
                     try:
                         if self._client.fins_socket is not None:  # FIXED-P1: fins_socket为None时跳过close，与stop()一致
-                            await asyncio.wait_for(asyncio.to_thread(self._client.fins_socket.close), timeout=5.0)
+                            await asyncio.wait_for(run_in_pool("fins", self._client.fins_socket.close), timeout=5.0)
                     except TimeoutError:
                         logger.warning("[fins] TCP writer close timeout (5s)")
                     except asyncio.CancelledError:
@@ -2599,7 +2600,7 @@ class OmronFinsDriver(DriverPlugin):
                 self._log_error(FinsDriverErrors.STANDBY_READY, self._backup_ip, "")
             else:
                 try:
-                    await asyncio.wait_for(asyncio.to_thread(standby.fins_socket.close), timeout=5.0)
+                    await asyncio.wait_for(run_in_pool("fins", standby.fins_socket.close), timeout=5.0)
                 except TimeoutError:
                     logger.warning("[fins] TCP writer close timeout (5s)")
                 except asyncio.CancelledError:
@@ -2654,7 +2655,7 @@ class OmronFinsDriver(DriverPlugin):
                                 and self._standby_client.fins_socket is not None
                             ):
                                 await asyncio.wait_for(
-                                    asyncio.to_thread(self._standby_client.fins_socket.close), timeout=5.0
+                                    run_in_pool("fins", self._standby_client.fins_socket.close), timeout=5.0
                                 )
                         except TimeoutError:
                             logger.warning("[fins] TCP writer close timeout (5s)")
@@ -2688,7 +2689,7 @@ class OmronFinsDriver(DriverPlugin):
                             logger.debug("[fins] standby takeover shutdown failed: %s", e)
                     try:
                         if self._client.fins_socket is not None:  # FIXED-P1: fins_socket为None时跳过close，与stop()一致
-                            await asyncio.wait_for(asyncio.to_thread(self._client.fins_socket.close), timeout=5.0)
+                            await asyncio.wait_for(run_in_pool("fins", self._client.fins_socket.close), timeout=5.0)
                     except TimeoutError:
                         logger.warning("[fins] TCP writer close timeout (5s)")
                     except asyncio.CancelledError:
@@ -3143,7 +3144,7 @@ class OmronFinsDriver(DriverPlugin):
             if old_client:
                 try:
                     if old_client.fins_socket is not None:  # FIXED-P1: fins_socket为None时跳过close，与stop()一致
-                        await asyncio.wait_for(asyncio.to_thread(old_client.fins_socket.close), timeout=5.0)
+                        await asyncio.wait_for(run_in_pool("fins", old_client.fins_socket.close), timeout=5.0)
                 except TimeoutError:
                     logger.warning("[fins] TCP writer close timeout (5s)")
                 except asyncio.CancelledError:
@@ -3266,7 +3267,7 @@ class OmronFinsDriver(DriverPlugin):
                 if ok:
                     if saved_client:
                         try:
-                            await asyncio.wait_for(asyncio.to_thread(saved_client.fins_socket.close), timeout=5.0)
+                            await asyncio.wait_for(run_in_pool("fins", saved_client.fins_socket.close), timeout=5.0)
                         except TimeoutError:
                             logger.warning("[fins] TCP writer close timeout (5s)")
                         except asyncio.CancelledError:
@@ -3286,7 +3287,7 @@ class OmronFinsDriver(DriverPlugin):
                         self._client = saved_client
                     if new_client and new_client is not saved_client:
                         try:
-                            await asyncio.wait_for(asyncio.to_thread(new_client.fins_socket.close), timeout=5.0)
+                            await asyncio.wait_for(run_in_pool("fins", new_client.fins_socket.close), timeout=5.0)
                         except TimeoutError:
                             logger.warning("[fins] TCP writer close timeout (5s)")
                         except asyncio.CancelledError:
