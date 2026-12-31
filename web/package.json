@@ -22,7 +22,7 @@
     "vue-echarts": "^7.0.0",
     "vue-i18n": "^9.14.0",
     "vue-router": "^4.3.0",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "exceljs": "^4.4.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

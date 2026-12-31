@@ -795,12 +795,24 @@ async function confirmExportWithColumns() {
       return row
     })
     if (format === 'xlsx') {
-      // 修复17: 使用 xlsx 库导出 Excel
-      const XLSX = await import('xlsx')
-      const ws = XLSX.utils.json_to_sheet(rows)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Data')
-      XLSX.writeFile(wb, `${queryForm.device_id}_${queryForm.point_name}.xlsx`)
+      // FE-01 修复: xlsx 依赖原指向 SheetJS CDN tarball，破坏离线/内网构建确定性，改用 npm 包 exceljs
+      // exceljs 保持动态 import，仅在用户实际导出 xlsx 时加载（独立 chunk）
+      const ExcelJS = await import('exceljs')
+      const wb = new ExcelJS.Workbook()
+      const ws = wb.addWorksheet('Data')
+      const headers = Object.keys(rows[0] || {})
+      ws.columns = headers.map(h => ({ header: h, key: h }))
+      ws.addRows(rows)
+      const buffer = await wb.xlsx.writeBuffer()
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${queryForm.device_id}_${queryForm.point_name}.xlsx`
+      a.click()
+      URL.revokeObjectURL(url)
     } else if (format === 'json') {
       const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)

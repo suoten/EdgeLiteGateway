@@ -12,6 +12,12 @@ export function setupLocale(locale: string, msgs: LocaleMessages) {
   if (!localeMessages[currentLocale.value]) {
     currentLocale.value = locale
   }
+  // FE-01 修复: 语言包懒加载后，若用户保存的偏好正是该语言，自动应用
+  // （异步 chunk 加载完成时 currentLocale 可能仍停留在默认语言）
+  const saved = localStorage.getItem('edgelite_locale')
+  if (saved === locale) {
+    currentLocale.value = locale
+  }
 }
 
 export function setLocale(locale: string) {
@@ -19,7 +25,17 @@ export function setLocale(locale: string) {
   if (localeMessages[locale]) {
     currentLocale.value = locale
     localStorage.setItem('edgelite_locale', locale)
+    return
   }
+  // FE-01 修复: 语言包按需加载（en-US 为异步 chunk）。未就绪时触发异步加载，
+  // 加载完成后自动应用，避免切换语言静默失效。
+  void import('./en-US').then(({ default: msgs }) => {
+    setupLocale(locale, msgs)
+    if (localeMessages[locale]) {
+      currentLocale.value = locale
+      localStorage.setItem('edgelite_locale', locale)
+    }
+  })
 }
 
 export function getLocale(): string {
