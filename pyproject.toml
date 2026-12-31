@@ -215,6 +215,10 @@ markers = [
     "chaos: chaos engineering tests",
     "e2e: end-to-end frontend tests",
     "smoke: smoke tests for deployment verification",
+    # TEST-01 治理: 反射式空转测试（tests/test_*_auto.py，仅 import+callable 断言）
+    # 由 conftest.py 自动打标；覆盖率门禁作业以 -m "not auto_generated" 排除，
+    # 另设非门禁 smoke 作业保留 import 冒烟信号
+    "auto_generated: auto-generated reflection tests (import/callable assertions only)",
 ]
 addopts = "--tb=short -q"
 # FIXED: 覆盖率默认配置 — 通过 `pytest --cov` 启用，不强制写入 addopts 以免影响快速测试

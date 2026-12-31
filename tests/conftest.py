@@ -306,3 +306,18 @@ def mock_config(monkeypatch):
 # 避免 tests/e2e 两个 conftest.py 在 CI 中的同名冲突）。
 # 此处 re-export 仅为向后兼容，新代码请直接 `from test_helpers import ...`。
 from test_helpers import make_app, make_mock_audit_service  # noqa: E402, F401
+
+
+# ── TEST-01 治理: 反射式空转测试自动打标 ──
+# tests/test_*_auto.py 为自动生成的反射测试（仅 import + callable 断言，不执行真实逻辑），
+# 对运行时状态机、异常分支、断线重连毫无防线，却拉高覆盖率数字制造虚假安全感。
+# 统一在此自动标记 auto_generated：
+#   - CI 覆盖率门禁作业以 -m "not auto_generated" 排除；
+#   - 另设非门禁作业以 -m auto_generated 保留 import 冒烟信号。
+def pytest_collection_modifyitems(config, items):  # noqa: ARG001
+    import os
+
+    for item in items:
+        basename = os.path.basename(str(item.fspath))
+        if basename.startswith("test_") and basename.endswith("_auto.py"):
+            item.add_marker(pytest.mark.auto_generated)
