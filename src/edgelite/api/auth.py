@@ -472,12 +472,18 @@ async def login(req: LoginRequest, request: Request, db: DatabaseDep, audit_svc:
 
         from fastapi.responses import JSONResponse
 
+        # SEC-02: 默认不在响应体下发明文 token（HttpOnly Cookie 承载），防 XSS 提取；
+        # 仅当显式开启 security.token_in_response_body（非浏览器 API 集成场景）才返回
+        _body_tokens = (
+            {"access_token": access_token, "refresh_token": refresh_token}
+            if getattr(config.security, "token_in_response_body", False)
+            else {"access_token": "", "refresh_token": ""}
+        )
         response_data = ApiResponse(
             data=TokenResponse(
-                access_token=access_token,
-                refresh_token=refresh_token,
                 expires_in=config.security.access_token_expire_minutes * 60,
                 csrf_token=csrf_token,
+                **_body_tokens,
             )
         )
         response = JSONResponse(content=response_data.model_dump())
@@ -615,12 +621,16 @@ async def refresh_token(request: Request, db: DatabaseDep, refresh: str | None =
 
         from fastapi.responses import JSONResponse
 
+        _body_tokens = (
+            {"access_token": access_token, "refresh_token": new_refresh}
+            if getattr(config.security, "token_in_response_body", False)
+            else {"access_token": "", "refresh_token": ""}
+        )
         response_data = ApiResponse(
             data=TokenResponse(
-                access_token=access_token,
-                refresh_token=new_refresh,
                 expires_in=config.security.access_token_expire_minutes * 60,
                 csrf_token=new_csrf_token,
+                **_body_tokens,
             )
         )
         response = JSONResponse(content=response_data.model_dump())

@@ -257,6 +257,12 @@ class SecurityConfig(BaseModel):
     # FIXED-M04: 受保护的角色的敏感字段修改保护
     # 这些角色的用户无法通过 API 修改敏感字段（password, enabled, role, must_change_password）
     protected_roles: list[str] = Field(default_factory=lambda: ["admin"])
+    # SEC-02: 登录/刷新响应体是否返回明文 token。
+    # 默认 False——浏览器客户端只通过 HttpOnly Cookie 获取 token（JS 不可读），
+    # 响应体中 token 字段为空串，XSS 无法从内存/响应中提取双 Token。
+    # 仅有非浏览器 API 集成（脚本/第三方系统依赖 Bearer header）时才开启，
+    # 开启后等于放弃 HttpOnly Cookie 的防窃取收益，需配合网络层隔离使用。
+    token_in_response_body: bool = Field(default=False)
     # FIXED(F5): CSRF 签名密钥（独立于 JWT secret_key，避免密钥复用）。
     # 为空时回退到 secret_key（向后兼容，不拒绝启动）；显式配置即与 JWT 密钥分离。
     csrf_secret: str = ""

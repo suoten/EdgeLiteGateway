@@ -483,7 +483,10 @@ def _mkcfg(smtp_host="smtp.example.com", from_addr="from@example.com", gfrt=100)
     )
     return SimpleNamespace(
         security=SimpleNamespace(
-            access_token_expire_minutes=30, refresh_token_expire_days=7, global_failure_rate_threshold=gfrt
+            access_token_expire_minutes=30,
+            refresh_token_expire_days=7,
+            global_failure_rate_threshold=gfrt,
+            token_in_response_body=False,  # SEC-02: 默认响应体不带明文 token
         ),
         server=SimpleNamespace(trusted_proxies=[]),
         database=SimpleNamespace(sqlite_path=_os.path.join(_os.path.dirname(__file__), "nonexistent.db")),
@@ -599,9 +602,13 @@ _MU = {"user_id": "u1", "username": "admin", "role": "admin"}
 
 
 @contextmanager
-def _login_ctx(db, user_data=_U, vp=True, **rl):
+def _login_ctx(db, user_data=_U, vp=True, cfg_overrides=None, **rl):
+    _cfg = _mkcfg()
+    if cfg_overrides:
+        for k, v in cfg_overrides.items():
+            setattr(_cfg.security, k, v)
     with (
-        patch("edgelite.api.auth.get_config", return_value=_mkcfg()),
+        patch("edgelite.api.auth.get_config", return_value=_cfg),
         patch("edgelite.api.auth.UserRepo") as MU,
         patch("edgelite.api.auth.RateLimitRepo") as ML,
         patch("edgelite.api.auth.verify_password", return_value=vp),
@@ -618,10 +625,14 @@ def _login_ctx(db, user_data=_U, vp=True, **rl):
 
 
 @contextmanager
-def _refresh_ctx(db, payload=None, user_data=_U):
+def _refresh_ctx(db, payload=None, user_data=_U, cfg_overrides=None):
     p = payload or {"jti": "oj", "sub": "u1", "username": "admin", "iat": 9, "exp": 9}
+    _cfg = _mkcfg()
+    if cfg_overrides:
+        for k, v in cfg_overrides.items():
+            setattr(_cfg.security, k, v)
     with (
-        patch("edgelite.api.auth.get_config", return_value=_mkcfg()),
+        patch("edgelite.api.auth.get_config", return_value=_cfg),
         patch("edgelite.api.auth.UserRepo") as MU,
         patch("edgelite.api.auth.verify_token", return_value=p),
         patch("edgelite.api.auth.create_access_token", return_value="na"),
@@ -654,10 +665,26 @@ def _chg_ctx(db, vp=True, user_data=_U):
 
 class TestLogin:
     def test_success(self):
+        """SEC-02: 登录成功后 token 经 HttpOnly Cookie 下发，响应体不再含明文 token。"""
         db, _ = _mkdb()
         with _login_ctx(db) as c:
             r = c.post("/api/v1/auth/login", json={"username": "admin", "password": "Pass123!@#"})
-            assert r.status_code == 200 and r.json()["data"]["access_token"] == "at"
+            assert r.status_code == 200
+            # 响应体 token 字段为空（防 XSS 提取）
+            assert r.json()["data"]["access_token"] == ""
+            assert r.json()["data"]["refresh_token"] == ""
+            # token 通过 HttpOnly Cookie 下发（LP-02 cookie 名: edgelite_access / edgelite_refresh）
+            assert "edgelite_access" in r.cookies and "edgelite_refresh" in r.cookies
+            cookies = r.headers.get_list("set-cookie") if hasattr(r.headers, "get_list") else [r.headers.get("set-cookie", "")]
+            assert any("edgelite_access=" in ck and ("HttpOnly" in ck or "httponly" in ck.lower()) for ck in cookies)
+
+    def test_success_token_in_response_body(self):
+        """SEC-02: 开启 security.token_in_response_body 后响应体返回明文 token（非浏览器集成）。"""
+        db, _ = _mkdb()
+        with _login_ctx(db, cfg_overrides={"token_in_response_body": True}) as c:
+            r = c.post("/api/v1/auth/login", json={"username": "admin", "password": "Pass123!@#"})
+            assert r.status_code == 200
+            assert r.json()["data"]["access_token"] == "at"
 
     def test_user_not_found(self):
         db, _ = _mkdb()
@@ -724,8 +751,14 @@ class TestLogin:
 
 class TestRefresh:
     def test_success(self):
+        """SEC-02: 刷新成功后新 token 经 HttpOnly Cookie 下发，响应体不再含明文。"""
         db, _ = _mkdb()
         with _refresh_ctx(db) as c:
+            r = c.post("/api/v1/auth/refresh", json={"refresh": "rt"})
+            assert r.status_code == 200
+            assert r.json()["data"]["access_token"] == ""
+        db, _ = _mkdb()
+        with _refresh_ctx(db, cfg_overrides={"token_in_response_body": True}) as c:
             r = c.post("/api/v1/auth/refresh", json={"refresh": "old"})
             assert r.status_code == 200 and r.json()["data"]["access_token"] == "na"
 

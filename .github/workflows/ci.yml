@@ -46,6 +46,8 @@ jobs:
         run: python scripts/compare_config.py
       - name: Architecture dependency check
         run: python scripts/check_architecture.py
+      - name: Route permission audit (SEC-02: every non-whitelisted route must bind auth)
+        run: python scripts/check_route_permissions.py
       - name: API contract check (frontend/backend alignment)
         run: python scripts/check_api_contract.py
       - name: Docker Compose config validation
