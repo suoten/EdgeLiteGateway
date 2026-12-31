@@ -33,6 +33,12 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# STOR-03 修复: 窗口缓冲区的绝对事件数上限。
+# 旧实现按 size_seconds * 1000（假设 1000 点/秒）分配 maxlen 且无上界，
+# 用户配置 24h 统计窗口时单窗口可缓冲 8640 万个 StreamEvent 对象，直接 OOM。
+# 超出上限后窗口内最早的事件被丢弃（与 deque 天然淘汰语义一致），并触发 warning。
+_MAX_WINDOW_BUFFER_EVENTS = 100_000
+
 
 @dataclass
 class StreamEvent:
@@ -74,9 +80,9 @@ class TumblingWindow:
 
     def __init__(self, size_seconds: float):
         self._size = size_seconds
-        self._buffer: deque[StreamEvent] = deque(
-            maxlen=int(size_seconds * 1000)
-        )  # FIXED-P2: W15 提高maxlen倍率到1000点/秒
+        # STOR-03 修复: 期望容量(按1000点/秒)与绝对上限取小，防止大窗口+高频点位内存耗尽
+        expected = max(1, int(size_seconds * 1000))
+        self._buffer: deque[StreamEvent] = deque(maxlen=min(expected, _MAX_WINDOW_BUFFER_EVENTS))
         self._window_start: float | None = None
         self._maxlen_warned: bool = False
 
@@ -121,9 +127,10 @@ class SlidingWindow:
         self._min_count = min_count
         self._allowed_lateness = allowed_lateness  # FIXED-P1: 允许迟到阈值（秒）
         self._watermark: float | None = None  # FIXED-P1: 水位线（基于已见最大事件时间戳）
+        # STOR-03 修复: 安全上限与绝对上限取小（缓冲区本身按时间裁剪，此上限仅防突发洪峰）
         self._buffer: deque[StreamEvent] = deque(
-            maxlen=max(1000, int(size_seconds * 1000))
-        )  # FIXED-P2: W14 SlidingWindow._buffer无界增长，添加maxlen
+            maxlen=min(max(1000, int(size_seconds * 1000)), _MAX_WINDOW_BUFFER_EVENTS)
+        )
         self._last_emit: float | None = None
 
     def add(self, event: StreamEvent) -> dict | None:
