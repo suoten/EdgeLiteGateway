@@ -19,11 +19,16 @@ from edgelite.drivers.fins_config_version import FinsConfigVersionManager
 
 logger = logging.getLogger(__name__)
 
-_DB_PATH = "data/opcua_config_versions.db"
+_DB_PATH = "data/config_versions.db"  # STOR-02: 五份协议配置版本库收敛为共享库（表前缀隔离）
+_LEGACY_DB_PATH = "data/opcua_config_versions.db"
 
 
 class OpcUaConfigVersionManager(FinsConfigVersionManager):
     """OPC UA 配置版本管理器
+
+    委托 infra 统一核心（经 FinsConfigVersionManager），数据落盘到共享库
+    ``data/config_versions.db`` 的 ``opcua_config_versions`` /
+    ``opcua_config_audit_trail`` 表；旧独立库首次初始化时自动迁移（STOR-02）。
 
     接口（与 OpcUaDriver 的调用方式一一对应）：
     - ``await save_version(device_id, config, change_summary, operator) -> int``：返回新版本号
@@ -38,8 +43,10 @@ class OpcUaConfigVersionManager(FinsConfigVersionManager):
     """
 
     def __init__(self, db_path: str = _DB_PATH) -> None:
-        super().__init__()
-        self._db_path = db_path
+        super().__init__(db_path)
+        # 覆盖 FINS 的表前缀与旧库路径（STOR-02 共享库收敛）
+        self._table_prefix = "opcua"
+        self._legacy_db_path = _LEGACY_DB_PATH
 
     async def get_versions(self, device_id: str, limit: int = 200) -> list[dict[str, Any]]:
         """获取设备历史版本列表（倒序，最多 limit 条）

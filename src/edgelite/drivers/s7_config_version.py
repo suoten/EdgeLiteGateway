@@ -1,164 +1,116 @@
-"""S7 配置版本管理模块 — 记录配置变更历史，支持回滚和审计追踪。
+"""S7 配置版本管理 —— infra 统一核心的 S7 适配层（ARCH-02）
 
-内存存储配置版本快照，每个设备维护独立的版本链。
-线程安全: 使用 threading.Lock 保护内部状态。
+原实现为纯内存存储（进程重启即丢全部配置历史），已改为委托
+:mod:`edgelite.drivers.infra.config_version` 的 aiosqlite 持久化核心，
+数据落盘到共享库 ``data/config_versions.db`` 的 ``s7_config_versions`` /
+``s7_config_audit_trail`` 表（STOR-02 收敛），重启后版本链与审计轨迹保留。
+
+保持既有公开方法签名与返回形状（s7.py 驱动调用零改动）：
+- save_version 返回版本信息字典（不含 config）
+- get_current 返回最新版本信息字典（不含 config）或 None
+- get_version_config 返回配置正文（而非完整记录）或 None
+- rollback 语义为"创建新版本、内容复制自目标版本"（区别于基座的只记轨迹）
+- diff_versions 由同步改为 async（委托基座异步查询；s7.py 驱动未调用此方法）
 """
 
 from __future__ import annotations
 
-import copy
-import logging
-import threading
-from datetime import UTC, datetime
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from edgelite.drivers.infra.config_version import SqliteConfigVersionManager
+
+_DB_PATH = "data/config_versions.db"  # STOR-02: 五份协议配置版本库收敛为共享库（表前缀隔离）
+_LEGACY_DB_PATH = "data/s7_config_versions.db"
 
 
-class S7ConfigVersionManager:
-    """S7 设备配置版本管理器
+def _strip_config(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """把基座完整记录裁剪为 S7 既有返回形状（去除 config，created_at 改名 timestamp）。"""
+    if record is None:
+        return None
+    info = {k: v for k, v in record.items() if k != "config"}
+    info["timestamp"] = info.pop("created_at")
+    return info
+
+
+class S7ConfigVersionManager(SqliteConfigVersionManager):
+    """S7 设备配置版本管理器（sqlite 持久化，委托 infra 统一核心）。
 
     为每个设备维护配置版本链，支持:
     - save_version: 保存新版本快照
     - get_current/get_versions: 查询版本信息
-    - rollback: 回滚到指定版本
+    - rollback: 回滚到指定版本（创建新版本）
     - diff_versions: 比较两个版本差异
     - get_audit_trail: 获取审计追踪记录
     """
 
-    def __init__(self) -> None:
-        self._versions: dict[str, list[dict[str, Any]]] = {}
-        self._audit_trail: dict[str, list[dict[str, Any]]] = {}
-        self._lock = threading.Lock()
+    def __init__(self, db_path: str = _DB_PATH) -> None:
+        super().__init__(db_path, table_prefix="s7", legacy_db_path=_LEGACY_DB_PATH)
 
     async def save_version(
-        self, device_id: str, config: dict, change_summary: str = "", operator: str = "system"
+        self,
+        device_id: str,
+        config: dict,
+        change_summary: str = "",
+        operator: str = "system",
     ) -> dict[str, Any]:
-        """保存配置版本快照
-
-        Args:
-            device_id: 设备唯一标识
-            config: 配置字典 (深拷贝存储)
-            change_summary: 变更摘要
-            operator: 操作者
-
-        Returns:
-            版本信息字典 {version, device_id, timestamp, change_summary, operator}
-        """
-        with self._lock:
-            versions = self._versions.setdefault(device_id, [])
-            version_num = len(versions) + 1
-            version_info = {
-                "version": version_num,
-                "device_id": device_id,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "change_summary": change_summary,
-                "operator": operator,
-                "config": copy.deepcopy(config),
-            }
-            versions.append(version_info)
-            self._audit_trail.setdefault(device_id, []).append(
-                {
-                    "version": version_num,
-                    "timestamp": version_info["timestamp"],
-                    "action": "save",
-                    "operator": operator,
-                    "summary": change_summary,
-                }
-            )
-        logger.info("[s7_config_version] device=%s version=%d saved", device_id, version_num)
-        return {k: v for k, v in version_info.items() if k != "config"}
+        """保存配置版本快照，返回版本信息字典（不含 config）。"""
+        version = await self._insert_version(device_id, config, change_summary, operator, trail_action="save")
+        record = await super().get_version_config(device_id, version)
+        return {
+            "version": version,
+            "device_id": device_id,
+            "timestamp": record["created_at"] if record else None,
+            "change_summary": change_summary,
+            "operator": operator,
+        }
 
     async def get_current(self, device_id: str) -> dict[str, Any] | None:
-        """获取设备当前 (最新) 版本信息 (不含 config)"""
-        with self._lock:
-            versions = self._versions.get(device_id, [])
-            if not versions:
-                return None
-            latest = versions[-1]
-            return {k: v for k, v in latest.items() if k != "config"}
+        """获取设备当前（最新）版本信息（不含 config）。"""
+        return _strip_config(await super().get_current(device_id))
 
     async def get_versions(self, device_id: str) -> list[dict[str, Any]]:
-        """获取设备所有版本列表 (不含 config)"""
-        with self._lock:
-            versions = self._versions.get(device_id, [])
-            return [{k: v for k, v in v.items() if k != "config"} for v in versions]
+        """获取设备所有版本列表（不含 config，无实际上限——保持既有行为）。"""
+        versions = await super().get_versions(device_id, limit=1_000_000)
+        for v in versions:
+            v["timestamp"] = v.pop("created_at")
+        return versions
 
     async def get_version_config(self, device_id: str, version: int) -> dict[str, Any] | None:
-        """获取指定版本的完整配置"""
-        with self._lock:
-            versions = self._versions.get(device_id, [])
-            for v in versions:
-                if v["version"] == version:
-                    return copy.deepcopy(v.get("config", {}))
-            return None
+        """获取指定版本的配置正文（区别于基座返回完整记录）。"""
+        record = await super().get_version_config(device_id, version)
+        return record["config"] if record is not None else None
 
     async def rollback(self, device_id: str, target_version: int, operator: str = "system") -> dict[str, Any]:
-        """回滚到指定版本 (创建新版本，内容复制自目标版本)
-
-        Args:
-            device_id: 设备唯一标识
-            target_version: 目标版本号
-            operator: 操作者
-
-        Returns:
-            新版本信息
+        """回滚到指定版本（创建新版本，内容复制自目标版本）。
 
         Raises:
-            ValueError: 目标版本不存在
+            ValueError: 目标版本不存在（保持既有行为，与 FINS/OPC UA 返回 None 不同）。
         """
-        with self._lock:
-            versions = self._versions.setdefault(device_id, [])
-            target_config = None
-            for v in versions:
-                if v["version"] == target_version:
-                    target_config = copy.deepcopy(v.get("config", {}))
-                    break
-            if target_config is None:
-                raise ValueError(f"Version {target_version} not found for device {device_id}")
-            version_num = len(versions) + 1
-            version_info = {
-                "version": version_num,
-                "device_id": device_id,
-                "timestamp": datetime.now(UTC).isoformat(),
-                "change_summary": f"Rollback to version {target_version}",
-                "operator": operator,
-                "config": target_config,
-            }
-            versions.append(version_info)
-            self._audit_trail.setdefault(device_id, []).append(
-                {
-                    "version": version_num,
-                    "timestamp": version_info["timestamp"],
-                    "action": "rollback",
-                    "operator": operator,
-                    "summary": f"Rollback to version {target_version}",
-                }
-            )
-        logger.info("[s7_config_version] device=%s rollback to v%d (new v%d)", device_id, target_version, version_num)
-        return {k: v for k, v in version_info.items() if k != "config"}
+        target_config = await self.get_version_config(device_id, target_version)
+        if target_config is None:
+            raise ValueError(f"Version {target_version} not found for device {device_id}")
+        summary = f"Rollback to version {target_version}"
+        new_version = await self._insert_version(device_id, target_config, summary, operator, trail_action="rollback")
+        record = await super().get_version_config(device_id, new_version)
+        return {
+            "version": new_version,
+            "device_id": device_id,
+            "timestamp": record["created_at"] if record else None,
+            "change_summary": summary,
+            "operator": operator,
+        }
 
-    async def get_audit_trail(self, device_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        """获取设备审计追踪记录"""
-        with self._lock:
-            trail = self._audit_trail.get(device_id, [])
-            return list(trail[-limit:])
-
-    def diff_versions(self, device_id: str, version_a: int, version_b: int) -> dict[str, Any]:
-        """比较两个版本的配置差异
+    async def diff_versions(self, device_id: str, version_a: int, version_b: int) -> dict[str, Any]:
+        """比较两个版本的配置差异（async；原为同步内存实现，现委托基座）。
 
         Returns:
-            {only_in_a: [...], only_in_b: [...], changed: [...], value_a: {...}, value_b: {...}}
+            {only_in_a: [...], only_in_b: [...], changed: [...], version_a, version_b}
+
+        Raises:
+            ValueError: 任一版本不存在。
         """
-        with self._lock:
-            versions = self._versions.get(device_id, [])
-            config_a = None
-            config_b = None
-            for v in versions:
-                if v["version"] == version_a:
-                    config_a = v.get("config", {})
-                if v["version"] == version_b:
-                    config_b = v.get("config", {})
+        config_a = await self.get_version_config(device_id, version_a)
+        config_b = await self.get_version_config(device_id, version_b)
         if config_a is None or config_b is None:
             raise ValueError(f"Version(s) not found: {version_a}, {version_b}")
         keys_a = set(config_a.keys())
@@ -173,5 +125,5 @@ class S7ConfigVersionManager:
         }
 
     async def stop(self) -> None:
-        """停止管理器 (内存模式无需清理资源)"""
-        logger.debug("[s7_config_version] stopped")
+        """停止管理器（关闭 sqlite 连接）。"""
+        await super().stop()

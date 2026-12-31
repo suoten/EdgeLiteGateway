@@ -1,24 +1,27 @@
-"""OPC UA 审计日志模块
+"""OPC UA 审计日志 —— infra 统一核心的 OPC UA 适配层（ARCH-02）
 
-提供 OPC UA 相关关键操作的审计日志记录能力，包括证书切换、故障切换、
-RBAC 权限校验、配置版本管理、OTA 升级等操作的审计追踪。
-基于内存 deque(maxlen=10000) 存储，支持按设备/动作过滤、CSV 导出与统计。
-可选注入外部 audit_service 进行持久化或上报。
+存储/查询/导出/统计逻辑已上移到 :mod:`edgelite.drivers.infra.audit` 的
+``ProtocolAuditCore``，本文件仅保留 OPC UA 协议的接口适配差异：
+
+关键差异（相对 FINS/Modbus）：
+- log_* 方法均为 async（外部 audit_service 的 log 可为 async 函数，在 await 中兼容）
+- get_by_device 同时纳入 device_id=''（空串）的全局记录
+- CSV details 列使用 json.dumps 序列化（区别于 FINS/Modbus 的 str(dict)）
+- stats 返回 {total, capacity, by_action, by_device}
 """
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import logging
-import time
-from collections import deque
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from edgelite.drivers.infra.audit import DEFAULT_MAX_AUDIT_RECORDS, ProtocolAuditCore
+
 logger = logging.getLogger(__name__)
+
+__all__ = ["OpcUaAudit", "OpcUaAuditAction"]
 
 
 class OpcUaAuditAction(StrEnum):
@@ -38,9 +41,9 @@ class OpcUaAuditAction(StrEnum):
 
 
 class OpcUaAudit:
-    """OPC UA 审计日志记录器
+    """OPC UA 审计日志记录器（委托 infra 统一核心）
 
-    基于内存 deque(maxlen=10000) 存储审计记录，支持按设备/动作过滤、
+    基于线程安全环形缓冲 deque(maxlen=10000) 存储审计记录，支持按设备/动作过滤、
     CSV 导出与统计。可选注入外部 audit_service 进行持久化或上报。
 
     所有 log_* 方法均为 async（部分通过 asyncio.create_task 调度，部分直接 await）。
@@ -50,16 +53,12 @@ class OpcUaAudit:
         audit_service: 可选的外部审计服务，若提供则记录同时转发给该服务
     """
 
-    _MAX_RECORDS = 10000
+    _MAX_RECORDS = DEFAULT_MAX_AUDIT_RECORDS
 
     def __init__(self, audit_service: Any = None) -> None:
+        # OPC UA 适配层自行处理转发（需兼容 async 服务），core 不做同步转发以免重复
         self._audit_service = audit_service
-        self._records: deque[dict] = deque(maxlen=self._MAX_RECORDS)
-
-    @staticmethod
-    def _now_iso() -> str:
-        """当前 UTC 时间的 ISO 格式字符串"""
-        return datetime.now(UTC).isoformat()
+        self._core = ProtocolAuditCore(max_records=self._MAX_RECORDS)
 
     @staticmethod
     def _action_value(action: Any) -> str:
@@ -76,21 +75,14 @@ class OpcUaAudit:
             device_id: 关联设备 ID
             **kwargs: 附加详情字段，存入 details
         """
-        record: dict = {
-            "timestamp": self._now_iso(),
-            "epoch": time.time(),
-            "device_id": device_id,
-            "action": self._action_value(action),
-            "details": dict(kwargs),
-        }
-        self._records.append(record)
-        # 若注入了外部审计服务，尝试转发（容错处理，不影响本地记录）
+        record = self._core.append(device_id, self._action_value(action), dict(kwargs))
+        # 若注入了外部审计服务，尝试转发（容错处理，不影响本地记录）；
+        # 兼容 sync 与 async 两种服务签名
         if self._audit_service is not None:
             try:
                 log_fn = getattr(self._audit_service, "log", None)
                 if log_fn is not None:
                     result = log_fn(record)
-                    # 兼容 async 与 sync 的外部服务
                     if hasattr(result, "__await__"):
                         await result
             except Exception as e:
@@ -174,28 +166,18 @@ class OpcUaAudit:
 
     def get_recent(self, limit: int) -> list[dict]:
         """获取最近的审计记录（按时间倒序，最新的在前）"""
-        if limit <= 0:
-            return []
-        records = list(self._records)
-        return records[-limit:][::-1]
+        return self._core.query(limit=limit)
 
     def get_by_device(self, device_id: str, limit: int) -> list[dict]:
         """按设备 ID 过滤审计记录（倒序）
 
         device_id 为空的记录视为全局事件（如 OTA），一并包含在结果中。
         """
-        if limit <= 0:
-            return []
-        matched = [r for r in self._records if r.get("device_id") == device_id or r.get("device_id") == ""]
-        return matched[-limit:][::-1]
+        return self._core.query(device_id=device_id, include_device_ids=("",), limit=limit)
 
     def get_by_action(self, action: str | OpcUaAuditAction, limit: int) -> list[dict]:
         """按动作类型过滤审计记录（倒序）"""
-        if limit <= 0:
-            return []
-        action_val = self._action_value(action)
-        matched = [r for r in self._records if r.get("action") == action_val]
-        return matched[-limit:][::-1]
+        return self._core.query(action=self._action_value(action), limit=limit)
 
     def export_csv(self, start_time: str | None = None, end_time: str | None = None) -> str:
         """导出审计记录为 CSV 字符串
@@ -207,47 +189,18 @@ class OpcUaAudit:
         Returns:
             CSV 格式字符串，含表头 timestamp,device_id,action,details
         """
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["timestamp", "device_id", "action", "details"])
-        for r in self._records:
-            ts = r.get("timestamp", "")
-            # ISO 字符串可直接字典序比较
-            if start_time is not None and ts < start_time:
-                continue
-            if end_time is not None and ts > end_time:
-                continue
-            details = r.get("details", {})
-            try:
-                details_str = json.dumps(details, ensure_ascii=False, default=str)
-            except (TypeError, ValueError):
-                details_str = str(details)
-            writer.writerow(
-                [
-                    ts,
-                    r.get("device_id", ""),
-                    r.get("action", ""),
-                    details_str,
-                ]
-            )
-        return output.getvalue()
+        return self._core.export_csv(
+            start_time,
+            end_time,
+            details_serializer=lambda d: json.dumps(d, ensure_ascii=False, default=str),
+        )
 
     def get_stats(self) -> dict:
         """获取审计统计信息"""
-        total = len(self._records)
-        by_action: dict = {}
-        by_device: dict = {}
-        for r in self._records:
-            action = r.get("action", "")
-            by_action[action] = by_action.get(action, 0) + 1
-            device = r.get("device_id", "")
-            by_device[device] = by_device.get(device, 0) + 1
+        stats = self._core.stats()
         return {
-            "total": total,
-            "capacity": self._MAX_RECORDS,
-            "by_action": by_action,
-            "by_device": by_device,
+            "total": stats["total"],
+            "capacity": stats["capacity"],
+            "by_action": stats["by_action"],
+            "by_device": stats["by_device"],
         }
-
-
-__all__ = ["OpcUaAudit", "OpcUaAuditAction"]
