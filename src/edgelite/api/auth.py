@@ -908,9 +908,9 @@ async def forgot_password(
             return ApiResponse(message=_UNIFIED_MESSAGE)
 
         # Generate reset token
+        # 注意: 使用模块级 create_access_token 导入（勿在函数内重复 import，
+        # 否则局部导入会遮蔽模块级名称，导致测试 patch 失效、真实 JWT 执行）
         from datetime import timedelta
-
-        from edgelite.security.jwt import create_access_token
 
         reset_token = create_access_token(
             data={"sub": username, "type": "password_reset"},

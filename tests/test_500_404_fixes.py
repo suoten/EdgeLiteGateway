@@ -208,6 +208,9 @@ def test_all_new_modules_registered_in_app(monkeypatch):
     # SecretManager 时会以生产模式拒绝启动；本地因 .env 泄漏 DEV_MODE=true 被掩盖。
     # 显式注入测试主密钥，保证测试自身环境自洽 [2026-09-19]
     monkeypatch.setenv("EDGELITE_MASTER_KEY", "ci-test-master-key-0123456789abcdef")
+    # 同理: SecurityConfig 强制 secret_key 非空（防 JWT 伪造），本地无 .env 时会
+    # 校验失败；显式注入保证测试环境自洽。
+    monkeypatch.setenv("EDGELITE_SECURITY__SECRET_KEY", "ci-test-secret-key-0123456789abcdef")
     from edgelite.app import create_app
 
     app = create_app()
