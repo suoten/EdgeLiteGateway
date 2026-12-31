@@ -119,8 +119,16 @@ class MqttForwarder:
         # 初始化 RingBuffer
         self._init_ring_buffer(config)
 
-        # 初始化 OfflineQueue
-        self._offline_queue = OfflineQueue(db_path="data/offline_queue.db")
+        # ARCH-03 修复: 离线缓存收敛为单一持久化队列。
+        # 旧实现在默认配置(offline_cache_enabled=True)下同时初始化三套缓存:
+        #   1. self._offline_db    (SQLite: data/mqtt_offline_queue.db，断连持久化+重传)
+        #   2. self._ring_buffer   (内存环，同一队列的内存视图，重传优先走它)
+        #   3. self._offline_queue (OfflineQueue: 硬编码 data/offline_queue.db)
+        # 其中 #3 仅在 offline_cache_enabled=False（#1/#2 未启用）时才会被 _publish_loop
+        # 写入——启用 #1 时它纯属死重：多开一个 WAL 库、连接成功后多一次空 flush。
+        # 现改为仅在离线缓存禁用时初始化 OfflineQueue 作为兜底持久化。
+        if not self._offline_cache_enabled:
+            self._offline_queue = OfflineQueue(db_path="data/offline_queue.db")
 
         if event_bus:
             self._event_bus = event_bus

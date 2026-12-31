@@ -1,5 +1,13 @@
 """Configuration backup/restore, log rotation and config audit service
 
+命名澄清（ARCH-03）: 本文件与 system_service.py 并存但职责不同——
+  - system_services.py（本文件）: ConfigBackupService / LogRotationService /
+    ConfigAuditService / ConfigValidator 等运维后台服务。
+  - system_service.py: SystemService 单类，面向 API 的系统状态采集、数据库
+    全量备份/恢复与配置导出。
+修改日志轮转、配置变更审计、定时配置备份请改本文件；修改系统状态与
+手动备份/恢复 API 请改 system_service.py。
+
 Features:
 - Full configuration backup to JSON
 - Configuration restore with validation

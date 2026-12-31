@@ -1,4 +1,12 @@
-"""系统管理业务逻辑"""
+"""系统管理业务逻辑（SystemService — 系统状态/备份/恢复/配置导出）
+
+命名澄清（ARCH-03）: 本文件与 system_services.py 并存但职责不同——
+  - system_service.py（本文件）: SystemService 单类，面向 API 的系统状态采集、
+    数据库全量备份/恢复、配置导出，由 bootstrap.py 装配注入。
+  - system_services.py: ConfigBackupService / LogRotationService / ConfigAuditService /
+    ConfigValidator 等运维后台服务，多由 services/__init__.py 与 app.py 装配。
+修改系统状态、备份恢复接口请改本文件；修改日志轮转、配置变更审计请改 system_services.py。
+"""
 
 from __future__ import annotations
 

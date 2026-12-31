@@ -6,6 +6,7 @@
   - engine/ 不得导入 api/
   - storage/ 不得导入 api/ 或 services/
   - security/ 不得导入 api/
+  - services/ 不得导入 api/（ARCH-03 修复: 业务层不得依赖表现层）
 
 用法: python scripts/check_architecture.py
 退出码: 0=合规, 1=违规
@@ -26,6 +27,9 @@ FORBIDDEN_IMPORTS = {
     "engine": ["edgelite.api"],
     "storage": ["edgelite.api", "edgelite.services"],
     "security": ["edgelite.api"],
+    # ARCH-03 修复: services 业务层不得反向依赖 api 表现层
+    # （错误码等公共定义应从 edgelite.error_codes 中立模块导入）
+    "services": ["edgelite.api"],
 }
 
 

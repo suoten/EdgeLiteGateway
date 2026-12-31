@@ -16,8 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from edgelite.api.error_codes import McpErrors
 from edgelite.constants import _MCP_QUERY_SIZE
+from edgelite.error_codes import McpErrors  # ARCH-03: services 层不得依赖 api 层，改从中立模块导入
 
 logger = logging.getLogger(__name__)
 
