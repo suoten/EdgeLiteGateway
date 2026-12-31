@@ -217,7 +217,9 @@ class TestE2ELogin:
                 assert resp.status_code == 200, f"正确凭据登录应返回 200，实际: {resp.status_code}, 响应: {resp.text}"
                 data = resp.json()["data"]
                 assert "access_token" in data, "响应应包含 access_token 字段"
-                assert data["access_token"] == "mock-access-token"
+                # SEC-02: 响应体默认不含明文 token（HttpOnly Cookie 承载），字段为空串
+                assert data["access_token"] == ""
+                assert "edgelite_access" in resp.cookies, "登录应通过 HttpOnly Cookie 下发 token"
 
     @pytest.mark.asyncio
     async def test_e2e_login_wrong_password(self, e2e_auth_app):
