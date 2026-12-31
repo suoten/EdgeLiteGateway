@@ -78,7 +78,13 @@ _SQLITE_SIDECAR_DBS: list[tuple[str | None, str]] = [
 
 
 def _get_sidecar_db_path(rel_path: str) -> str:
-    """Resolve a relative sidecar DB path to absolute, respecting data_dir."""
+    """Resolve a relative sidecar DB path to absolute, respecting data_dir.
+
+    STOR-01 修复: _SQLITE_SIDECAR_DBS 中的条目均带 "data/" 前缀（如 "data/edge_rules.db"），
+    而 data_dir 取自 sqlite_path 的父目录（默认即 "data"）。此前直接 (data_dir / rel_path)
+    拼接会生成 "data/data/edge_rules.db" 双拼路径，导致全量备份时 15 个旁路库全部
+    因路径不存在被静默跳过。现统一剥离首段 "data/" 前缀后再拼接。
+    """
     cfg = None
     try:
         cfg = get_config()
@@ -86,7 +92,11 @@ def _get_sidecar_db_path(rel_path: str) -> str:
         # FIXED-P2: 原问题-异常被静默吞没，添加日志记录
         logger.warning("获取配置失败: %s", e)
     data_dir = Path(cfg.database.sqlite_path).parent if cfg else Path("data")
-    return str((data_dir / rel_path).resolve())
+    # 剥离条目中的 "data/" 前缀（条目约定一律以 data/ 开头，等价于 data_dir 下的纯文件名）
+    normalized = rel_path.replace("\\", "/")
+    if normalized.startswith("data/"):
+        normalized = normalized[len("data/") :]
+    return str((data_dir / normalized).resolve())
 
 
 # ── 致命1修复: rule_type CHECK 约束统一 ──────────────────────────────────────

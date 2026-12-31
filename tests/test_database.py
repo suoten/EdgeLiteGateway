@@ -16,6 +16,7 @@ from edgelite.config import DatabaseConfig
 from edgelite.models.db import Base, UserORM
 from edgelite.storage.database import (
     Database,
+    _SQLITE_SIDECAR_DBS,
     _build_database_url,
     _check_driver,
     _get_sidecar_db_path,
@@ -202,6 +203,51 @@ class TestGetSidecarDbPath:
         monkeypatch.setattr("edgelite.storage.database.get_config", _raise)
         result = _get_sidecar_db_path("data/audit.db")
         assert result.endswith("audit.db")
+
+    def test_no_data_data_double_join_default_config(self, monkeypatch, tmp_path):
+        """STOR-01 回归: 默认配置(sqlite_path=data/edgelite.db)下不得拼出 data/data/ 双拼路径
+
+        旁路库实际位于 <data_dir>/<文件名>（见 SystemService.create_backup 的
+        data_dir / aux_name 拼接），旧实现直接 data_dir / "data/audit.db" 导致
+        默认配置下 15 个旁路库备份被静默跳过。
+        """
+        cfg = SimpleNamespace(
+            database=DatabaseConfig(
+                backend="sqlite",
+                sqlite_path="data/edgelite.db",
+                backup_dir="data/backups",
+            )
+        )
+        monkeypatch.setattr("edgelite.storage.database.get_config", lambda: cfg)
+        result = Path(_get_sidecar_db_path("data/audit.db"))
+        # 不得出现 data/data/ 双拼段
+        assert "data/data" not in str(result).replace("\\", "/").replace("\\\\", "/")
+        # 应解析为 data/audit.db（相对于 sqlite_path 所在目录）
+        assert result == Path("data/audit.db").resolve()
+
+    def test_sidecar_entries_all_resolve_to_existing_layout(self, monkeypatch, tmp_path):
+        """STOR-01 回归: _SQLITE_SIDECAR_DBS 全部条目在真实布局下应能指向存在的文件"""
+        import shutil as _shutil
+
+        cfg = SimpleNamespace(
+            database=DatabaseConfig(
+                backend="sqlite",
+                sqlite_path=str(tmp_path / "data" / "edgelite.db"),
+                backup_dir=str(tmp_path / "data" / "backups"),
+            )
+        )
+        monkeypatch.setattr("edgelite.storage.database.get_config", lambda: cfg)
+        # 模拟真实布局: 所有旁路库位于 sqlite_path 同目录（即 data_dir）
+        data_dir = tmp_path / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        for _mgr, rel in _SQLITE_SIDECAR_DBS:
+            expected = data_dir / Path(rel.replace("\\", "/")).name
+            expected.write_bytes(b"")
+            resolved = Path(_get_sidecar_db_path(rel))
+            assert resolved == expected.resolve(), f"sidecar path mismatch for {rel}: {resolved} != {expected}"
+            assert resolved.exists(), f"sidecar path does not exist for {rel}: {resolved}"
+            expected.unlink()
+        del _shutil
 
 
 class TestRuleTypeHelpers:
