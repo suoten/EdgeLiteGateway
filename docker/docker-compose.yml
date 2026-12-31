@@ -60,10 +60,12 @@ services:
       start_period: 60s  # R7-S-16: 与 Dockerfile HEALTHCHECK start_period 一致，避免容器在启动慢时无限重启
     restart: unless-stopped
     deploy:  # FIXED-P1: 添加资源限制，防止容器无限消耗宿主机资源
+      # ARCH-01: Python 版完整技术栈(FastAPI+13协议栈+AI运行时)面向 ≥2GB 中等算力主机。
+      # 默认 1g 为经验下限；512m 限制会触发 OOM Kill，可用 EDGELITE_MEMORY_LIMIT 环境变量覆盖
       resources:
         limits:
-          memory: 512m
-          cpus: "1.0"
+          memory: ${EDGELITE_MEMORY_LIMIT:-1g}
+          cpus: "${EDGELITE_CPU_LIMIT:-1.0}"
     networks:
       - edgelite-net
 

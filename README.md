@@ -14,7 +14,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker\&logoColor=white)](https://www.docker.com/)
 [![ONNX](https://img.shields.io/badge/ONNX-Runtime-FF6F00?logo=onnx\&logoColor=white)](https://onnxruntime.ai/)
 
-**13 Core Protocols** · **3 Self-Learning AI Models** · **Sensor AI + Vision AI Dual Confirmation** · **10-Min Docker Deploy** · **Runs on 512MB RAM**
+**13 Core Protocols** · **3 Self-Learning AI Models** · **Sensor AI + Vision AI Dual Confirmation** · **10-Min Docker Deploy** · **Recommended ≥2GB RAM**
 
 [Quick Start](#-quick-start) · [Live Demo](https://edgelite.jjtt.net/) · [AI Capabilities](#-edge-ai-inference-engine) · [Features](#-features) · [Architecture](#-architecture) · [Enterprise](#-enterprise) · [Support](#-support)
 
@@ -136,6 +136,7 @@ cd docker && docker compose --profile nginx up -d
 | **Git**                        | 2.30+           | `git --version`    | [Git Download](https://git-scm.com/downloads)                                                           |
 | **Node.js** (hybrid mode only) | 18+             | `node --version`   | [Node.js Official](https://nodejs.org/en/download/)                                                     |
 | **Python** (dev mode only)     | 3.11+           | `python --version` | [Python Official](https://www.python.org/downloads/)                                                    |
+| **Host RAM** (Python edition)  | ≥2GB recommended | —                  | Full stack (FastAPI + 13 protocol stacks + AI runtime + InfluxDB + Mosquitto) targets mid-range industrial servers; for ≤1GB ARM edge boxes use the [Go edition](https://github.com/suoten/EdgeLiteGateway-Go) |
 
 > **💡 Windows users note**: Windows CMD does not support `&&` for chaining commands. Use **PowerShell** or install [Git Bash](https://git-scm.com/downloads).
 

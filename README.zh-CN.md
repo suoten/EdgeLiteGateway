@@ -14,7 +14,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![ONNX](https://img.shields.io/badge/ONNX-Runtime-FF6F00?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 
-**13种核心协议** · **3个自学习AI模型** · **传感器AI+视觉AI双确认** · **10分钟Docker部署** · **512MB即可运行**
+**13种核心协议** · **3个自学习AI模型** · **传感器AI+视觉AI双确认** · **10分钟Docker部署** · **推荐 ≥2GB 内存**
 
 [快速开始](#-快速开始) · [在线演示](https://edgelite.jjtt.net/) · [AI能力](#-边缘ai推理引擎) · [功能全景](#-功能全景) · [技术架构](#-技术架构) · [企业版](#-企业版) · [技术支持](#-技术支持)
 
@@ -146,6 +146,7 @@ cd docker && docker compose --profile nginx up -d
 | **Docker** | 20.10+ | `docker --version` | [Docker Desktop](https://docs.docker.com/get-docker/) 或 `curl -fsSL https://get.docker.com \| sudo sh` |
 | **Git** | 2.30+ | `git --version` | [Git 下载](https://git-scm.com/downloads) |
 | **Node.js** (仅混合模式) | 18+ | `node --version` | [Node.js 官网](https://nodejs.org/zh-cn/download/) |
+| **主机内存** (Python 版) | 建议 ≥2GB | — | 完整技术栈（FastAPI + 13 套协议栈 + AI 运行时 + InfluxDB + Mosquitto）面向中等算力工控服务器；≤1GB 的 ARM 边缘盒请选 [Go 版](https://gitee.com/suoten/EdgeLiteGateway-Go) |
 | **Python** (仅开发模式) | 3.11+ | `python --version` | [Python 官网](https://www.python.org/downloads/) |
 
 > **💡 Windows 用户注意**：Windows 自带 CMD 不支持 `&&` 连接命令，请使用 **PowerShell** 或安装 [Git Bash](https://git-scm.com/downloads)。
