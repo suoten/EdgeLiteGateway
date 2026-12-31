@@ -209,7 +209,7 @@ class SystemService:
             "mqtt_offline_queue.db",
             "emergency_buffer.db",
             "opcua_ts.db",
-            "opcua_config_versions.db",
+            "config_versions.db",  # STOR-02: 共享配置版本库（fins/s7/opcua 表前缀隔离）
         ]
         aux_backed_up: list[str] = []
         loop = asyncio.get_running_loop()
@@ -229,7 +229,7 @@ class SystemService:
                         str(aux_backup_path),
                     )
                     # FIXED(严重): 辅助DB备份文件同样包含敏感信息（如 audit.db 的哈希链、
-                    # opcua_config_versions.db 的配置快照），设置权限为 0o600 防止泄露
+                    # config_versions.db 的配置快照），设置权限为 0o600 防止泄露
                     try:
                         os.chmod(aux_backup_path, 0o600)
                     except OSError as chmod_err:

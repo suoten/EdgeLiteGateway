@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import (  # type: ignore[attr-defined]  # SQLAlchemy
 from edgelite.config import get_config
 from edgelite.error_codes import DatabaseErrors
 from edgelite.models.db import Base
+from edgelite.pools import run_in_pool
 
 logger = logging.getLogger(__name__)
 
@@ -44,22 +45,14 @@ _BACKEND_DRIVERS = {
 # called on the manager instance for thread-safe, lock-protected backups.
 # For other databases, file-level copy with WAL checkpoint will be used.
 #
-# Mapping: each config version DB path maps to its driver and manager attribute
-_CONFIG_VERSION_DB_PATTERNS: dict[str, tuple[str, str]] = {
-    "data/s7_config_versions.db": ("_app_state.s7_driver", "_config_version_mgr"),
-    "data/mc_config_versions.db": ("_app_state.mc_driver", "_config_version_mgr"),
-    "data/ab_config_versions.db": ("_app_state.ab_driver", "_config_version_mgr"),
-    "data/opcua_config_versions.db": ("_app_state.opcua_driver", "_config_version_mgr"),
-    "data/fins_config_versions.db": ("_app_state.fins_driver", "_config_version_mgr"),
-}
-
+# STOR-02: 配置版本库已收敛为共享库 data/config_versions.db（fins/s7/opcua 以表前缀隔离，
+# 旧独立库由各 manager 首次初始化时自动迁移并改名 *.migrated）。备份走文件级
+# WAL checkpoint + copy，无需再按驱动实例映射 manager.backup()。
+# 注：mc/ab_config_versions.db 此前在清单中但对应模块从未存在（驱动延迟导入静默降级），
+# 从未实际创建，一并移除。
 _SQLITE_SIDECAR_DBS: list[tuple[str | None, str]] = [
-    # Config version managers - use thread-safe backup() method
-    ("_config_version_mgr", "data/s7_config_versions.db"),
-    ("_config_version_mgr", "data/mc_config_versions.db"),
-    ("_config_version_mgr", "data/ab_config_versions.db"),
-    ("_config_version_mgr", "data/opcua_config_versions.db"),
-    ("_config_version_mgr", "data/fins_config_versions.db"),
+    # 配置版本共享库（fins/s7/opcua 表前缀隔离）
+    (None, "data/config_versions.db"),
     # Other sidecar databases - use file-level backup
     (None, "data/edge_triggers.db"),
     (None, "data/edge_rules.db"),
@@ -646,7 +639,7 @@ class Database:
                     finally:
                         conn.close()
 
-                result = await asyncio.to_thread(_check_integrity)
+                result = await run_in_pool("db", _check_integrity)
                 if result and result[0] != "ok":
                     logger.warning(
                         "Sidecar database integrity check failed: %s (%s): %s, attempting recovery",
@@ -1841,11 +1834,11 @@ class Database:
                         except Exception as e2:
                             logger.warning("WAL checkpoint PASSIVE also failed: %s, copying file directly", e2)
                 # FIXED-P2: 原问题-shutil.copy2同步阻塞事件循环；改为asyncio.to_thread
-                await asyncio.to_thread(shutil.copy2, self._config.database.sqlite_path, backup_path)
+                await run_in_pool("db", shutil.copy2, self._config.database.sqlite_path, backup_path)
                 wal_path = self._config.database.sqlite_path + "-wal"
                 if Path(wal_path).exists():
                     try:
-                        await asyncio.to_thread(shutil.copy2, wal_path, backup_path + "-wal")
+                        await run_in_pool("db", shutil.copy2, wal_path, backup_path + "-wal")
                     except Exception as e:
                         logger.warning("WAL file backup failed: %s", e)
 
@@ -1928,7 +1921,7 @@ class Database:
                     _lock_acquired = True
                 elif sidecar_lock is not None:
                     # FIXED-P0: 原问题-threading.Lock.acquire()同步阻塞事件循环；改为asyncio.to_thread
-                    await asyncio.to_thread(sidecar_lock.acquire)
+                    await run_in_pool("db", sidecar_lock.acquire)
                     _lock_acquired = True
 
                 try:
@@ -1965,13 +1958,13 @@ class Database:
                             except Exception as e:
                                 logger.warning("Sidecar WAL backup failed for %s: %s", sidecar_name, e)
 
-                    await asyncio.to_thread(_checkpoint_and_copy)
+                    await run_in_pool("db", _checkpoint_and_copy)
                 finally:
                     if _lock_acquired and sidecar_lock is not None:
                         if _is_async_lock:
                             await sidecar_lock.release()
                         else:
-                            await asyncio.to_thread(sidecar_lock.release)
+                            await run_in_pool("db", sidecar_lock.release)
 
                 # Integrity check on the backed-up copy
                 try:
@@ -1987,7 +1980,7 @@ class Database:
                         finally:
                             conn.close()
 
-                    result = await asyncio.to_thread(_check_backup_integrity)
+                    result = await run_in_pool("db", _check_backup_integrity)
                     if result and result[0] != "ok":
                         logger.warning(
                             "Sidecar backup integrity check failed for %s: %s",
@@ -2076,38 +2069,16 @@ class Database:
     def _get_config_version_manager(self, rel_path: str) -> Any:
         """Get the config version manager instance for a specific database path.
 
-        FIXED-BACKUP: Returns the appropriate manager instance based on the database path.
-        This allows the backup system to call thread-safe backup() methods.
+        STOR-02: 配置版本库收敛为共享库后，备份统一走文件级 WAL checkpoint + copy
+        （不依赖驱动实例是否存在），此方法恒返回 None 以走通用备份路径。
 
         Args:
-            rel_path: Relative path of the database (e.g. "data/s7_config_versions.db")
+            rel_path: Relative path of the database
 
         Returns:
-            Manager instance or None if not available
+            None（保留方法签名以兼容备份流程调用点）
         """
-        # Check if this path has a corresponding manager
-        if rel_path not in _CONFIG_VERSION_DB_PATTERNS:
-            return None
-
-        driver_attr, manager_attr = _CONFIG_VERSION_DB_PATTERNS[rel_path]
-
-        try:
-            from edgelite.app import _app_state
-
-            # Extract driver name from the attribute path
-            # e.g. "_app_state.s7_driver" -> "s7_driver"
-            driver_name = driver_attr.split(".")[-1]
-            driver = getattr(_app_state, driver_name, None)
-
-            if driver is None:
-                return None
-
-            manager = getattr(driver, manager_attr, None)
-            return manager
-
-        except Exception as e:
-            logger.debug("Could not get config version manager for %s: %s", rel_path, e)
-            return None
+        return None
 
     async def _restore_sidecar_dbs(self, main_db_path: str, backup_dir: Path, main_stem: str) -> None:
         """Restore sidecar SQLite databases from backup.
@@ -2208,7 +2179,7 @@ class Database:
                 raise RuntimeError("mysqldump produced empty or missing backup file")
 
         try:
-            await asyncio.to_thread(_run_mysqldump)
+            await run_in_pool("db", _run_mysqldump)
             logger.info("MySQL备份成功: %s", backup_path)
         except FileNotFoundError:
             raise RuntimeError("mysqldump not found, install MySQL client tools") from None
@@ -2243,7 +2214,7 @@ class Database:
                 raise RuntimeError("pg_dump produced empty or missing backup file")
 
         try:
-            await asyncio.to_thread(_run_pg_dump)
+            await run_in_pool("db", _run_pg_dump)
             logger.info("PostgreSQL备份成功: %s", backup_path)
         except FileNotFoundError:
             raise RuntimeError("pg_dump not found, install PostgreSQL client tools") from None
@@ -2290,7 +2261,7 @@ class Database:
                 raise RuntimeError("sqlcmd BACKUP produced empty or missing backup file")
 
         try:
-            await asyncio.to_thread(_run_sqlcmd)
+            await run_in_pool("db", _run_sqlcmd)
             logger.info("MSSQL备份成功: %s", backup_path)
         except FileNotFoundError:
             raise RuntimeError("sqlcmd not found, install SQL Server command-line tools") from None

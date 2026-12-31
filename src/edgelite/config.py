@@ -824,9 +824,22 @@ def load_config(config_path: str | Path = "configs/config.yaml") -> AppConfig:
                 conn = _sqlite3.connect(str(cv_db), timeout=5)
                 conn.execute("PRAGMA busy_timeout=5000")
                 try:
-                    row = conn.execute(
-                        "SELECT config_json FROM config_versions ORDER BY version DESC LIMIT 1"
-                    ).fetchone()
+                    # STOR-02: 共享库中各协议表为 {prefix}_config_versions，
+                    # 取所有协议表中最新的快照（旧版裸表名 config_versions 亦兼容）
+                    tables = {
+                        r[0]
+                        for r in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%config_versions'"
+                        ).fetchall()
+                    }
+                    row = None
+                    for table in sorted(tables):
+                        r = conn.execute(
+                            f'SELECT config_json FROM "{table}" ORDER BY created_at DESC LIMIT 1'
+                        ).fetchone()
+                        if r and r[0]:
+                            row = r
+                            break
                     if row and row[0]:
                         recovered = _json.loads(row[0])
                         if isinstance(recovered, dict) and recovered:
