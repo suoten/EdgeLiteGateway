@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import Components from 'unplugin-vue-components/vite'
+import { NaiveUiResolver } from 'unplugin-vue-components/resolvers'
 import { resolve } from 'path'
 import { createRequire } from 'node:module'
 
@@ -11,7 +13,13 @@ const require = createRequire(import.meta.url)
 const apiPort = process.env.VITE_API_PORT || '8180'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // FE-01: naive-ui 按需加载——模板中的 n-* 组件按文件自动注册，
+    // 替代 main.ts 的 app.use(naive) 全量注册（Tree-shaking 失效）。
+    // SFC 中显式 import 的 PascalCase 组件不受影响。
+    Components({ resolvers: [NaiveUiResolver()] }),
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(require('./package.json').version),
   },

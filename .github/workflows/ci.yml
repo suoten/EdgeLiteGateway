@@ -136,6 +136,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  frontend-test:
+    name: Frontend tests (vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Type check (vue-tsc)
+        working-directory: web
+        run: npx vue-tsc --noEmit
+      - name: Unit tests (vitest)
+        working-directory: web
+        run: npm test
+
   build:
     name: Build (sdist + wheel)
     runs-on: ubuntu-latest

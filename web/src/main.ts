@@ -18,12 +18,11 @@ import('./i18n/en-US').then(({ default: enUS }) => {
 })
 initLocale()
 
-import naive from 'naive-ui'
-
+// FE-01: naive-ui 改为 vite 插件按需注册（见 vite.config.ts Components/NaiveUiResolver），
+// 移除 app.use(naive) 全量注册——全量注册打包全部 90+ 组件使 Tree-shaking 失效。
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
-app.use(naive)
 
 // FIXED-ErrorBoundary: 设置 Vue 全局错误处理器，防止组件异常导致白屏
 // 错误提示用 console.error 记录，避免在初始化阶段依赖 notification（可能未就绪）
