@@ -202,6 +202,10 @@ edgelite-bugfix-report/
 reports/*.json
 smoke_test_results.xml
 
+# SEC-02 修复: 内部安全审计报告（详细披露漏洞链）不得进入发布分支
+AUDIT_REPORT_*.md
+*_Deep_Audit_Report.md
+
 # ConvergeLoop 自动补充（防止 git add -A 卡死）
 site-packages/
 .tox/
