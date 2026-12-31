@@ -50,6 +50,13 @@ class TestAstWhitelistBlocks:
             "result = 10**100000000",
             # dunder 下标
             'result = point_values["__class__"]',
+            # SEC-01: 大范围 range / 超大序列重复（进程级 DoS PoC）
+            "result = sum(range(10**12))",
+            "result = any(i == -1 for i in range(10**10))",
+            "result = [i for i in range(99999999)]",
+            "result = [1] * (10**9)",
+            'result = "a" * (10**9)',
+            "result = [1] * 99999999",
         ],
     )
     def test_poc_rejected(self, poc: str):
@@ -102,6 +109,12 @@ class TestAstWhitelistAllows:
     def test_empty_script_allowed(self):
         assert _validate_script_ast("") is True
 
+    def test_moderate_range_and_repetition_allowed(self):
+        """SEC-01: 上限内的 range 与序列重复属正常脚本，不得误伤"""
+        assert _validate_script_ast("x = 0\nfor i in range(999999):\n    x = i\nresult = x") is True
+        assert _validate_script_ast("result = [0] * 999") is True
+        assert _validate_script_ast('result = "-" * 100') is True
+
 
 class TestRunScriptSafely:
     """端到端执行保持原有语义（api/scripts.py 与 evaluator.py 依赖的对外签名不变）"""
@@ -123,6 +136,32 @@ class TestRunScriptSafely:
         ns = {"point_values": {}, "result": False}
         with pytest.raises(ValueError, match="script blocked by AST safety check"):
             await run_script_safely('result = "{0.__class__}".format(())', ns)
+
+    @pytest.mark.asyncio
+    async def test_comprehension_semantics_preserved(self):
+        """SEC-01: 推导式注入到期检查后，正常推导式结果不变"""
+        ns = {"point_values": {}, "result": False}
+        r = await run_script_safely("result = [v * 2 for v in (1, 2, 3)]", ns)
+        assert r == [2, 4, 6]
+        r = await run_script_safely("result = {str(k): k * 2 for k in (1, 2)}", ns)
+        assert r == {"1": 2, "2": 4}
+        r = await run_script_safely("result = sum(x for x in (1, 2, 3) if x > 1)", ns)
+        assert r == 5
+
+    @pytest.mark.asyncio
+    async def test_comprehension_deadline_interrupts(self):
+        """SEC-01 回归: 推导式迭代必须被到期检查打断（此前为超时检测盲区）
+
+        sum() 对生成器推导式的迭代是解释器级隐式循环，无注入时 sum(range(999999))
+        在 C 层毫秒级完成；注入后每项迭代都执行一次到期检查，timeout=0.05s 必然被打断。
+        """
+        ns = {"point_values": {}, "result": False}
+        with pytest.raises(TimeoutError):
+            await run_script_safely(
+                "result = sum(x for x in range(999999) if x >= 0)",
+                ns,
+                timeout=0.05,
+            )
 
     @pytest.mark.asyncio
     async def test_empty_script_returns_result(self):
